@@ -3,7 +3,7 @@
 import 'dart:async';
 
 /// ------------------------------
-/// AsyncValue<T>
+/// AsyncValue`<T>`
 /// ------------------------------
 
 sealed class AsyncValue<T> {
@@ -79,7 +79,7 @@ int _hashArgs(Object? args) {
 }
 
 /// ------------------------------
-/// ProviderBase<State>
+/// ProviderBase`<State>`
 /// ------------------------------
 
 abstract class ProviderBase<State> {
@@ -99,7 +99,7 @@ abstract class ProviderBase<State> {
 }
 
 /// ------------------------------
-/// Provider<T>（同期）
+/// Provider`<T>`（同期）
 /// ------------------------------
 class Provider<T> extends ProviderBase<T> {
   /// Riverpod互換: Provider((ref) => value, autoDispose: ...)
@@ -161,8 +161,8 @@ class Provider<T> extends ProviderBase<T> {
 }
 
 /// ------------------------------
-/// AsyncProvider<T>（非同期）
-/// Future/Stream統合: buildAsyncはFutureOr<T>, ref.emit(stream)でStream結合
+/// AsyncProvider`<T>`（非同期）
+/// Future/Stream統合: buildAsyncはFutureOr`<T>`, ref.emit(stream)でStream結合
 /// ------------------------------
 class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
   /// Riverpod互換: AsyncProvider((ref) async => value, autoDispose: ...)
@@ -490,7 +490,7 @@ final class _SyncNode<T> extends _Node<T> {
   }
 }
 
-/// Asyncノードは Provider の State 型 `S`（= AsyncValue<T>）で保持する
+/// Asyncノードは Provider の State 型 `S`（= AsyncValue`<T>`）で保持する
 final class _AsyncNode<S> extends _Node<S> {
   _AsyncNode(
     super.key,
@@ -1006,7 +1006,7 @@ final class _Active {
 
 /// queue 用の非ジェネリックなベース
 abstract class _QueuedOp {
-  /// runId 単位で実行（内部で _executeTracked<R> を呼ぶ）
+  /// runId 単位で実行（内部で `_executeTracked<R>` を呼ぶ）
   Future<void> run(ProviderContainer c, String key, int runId);
 
   /// キューから破棄された時に呼ぶ（completer をエラーで完了）
