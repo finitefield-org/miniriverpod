@@ -83,7 +83,7 @@ final liveUser = AsyncProvider<User>((ref) {
 
 // サブクラス + ミューテーション
 class UserProvider extends AsyncProvider<User?> {
-  UserProvider(): super.subclass(args: const ());
+  UserProvider(): super.args(null);
 
   @override
   FutureOr<User?> buildAsync(Ref ref) async {
@@ -109,7 +109,7 @@ final userProvider = UserProvider();
 
 // family → コンストラクタ + args
 class ProductProvider extends AsyncProvider<List<String>> {
-  ProductProvider({this.search = ''}): super.subclass(args: (search,));
+  ProductProvider({this.search = ''}): super.args((search,));
 
   final String search;
 

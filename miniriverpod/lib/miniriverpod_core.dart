@@ -112,8 +112,8 @@ class Provider<T> extends ProviderBase<T> {
        _autoDisposeDelay = autoDisposeDelay,
        _args = null;
 
-  /// サブクラス用: `class X extends Provider<T> { X(): super.subclass(); }`
-  Provider.subclass(
+  /// サブクラス用: `class X extends Provider<T>`
+  Provider.args(
     this._args, {
     bool autoDispose = false,
     Duration autoDisposeDelay = Duration.zero,
@@ -175,15 +175,14 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
        _autoDisposeDelay = autoDisposeDelay,
        _args = null;
 
-  /// サブクラス用: `class Y extends AsyncProvider<T> { Y(): super.subclass(); }`
-  AsyncProvider.subclass({
-    required Record args,
+  /// サブクラス用: `class Y extends AsyncProvider<T>`
+  AsyncProvider.args(
+    this._args, {
     bool autoDispose = false,
     Duration autoDisposeDelay = Duration.zero,
   }) : _builder = null,
        _autoDispose = autoDispose,
-       _autoDisposeDelay = autoDisposeDelay,
-       _args = args;
+       _autoDisposeDelay = autoDisposeDelay;
 
   final FutureOr<T> Function(Ref ref)? _builder;
   final bool _autoDispose;

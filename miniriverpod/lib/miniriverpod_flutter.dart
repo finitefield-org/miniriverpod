@@ -17,8 +17,8 @@ class ProviderScope extends StatefulWidget {
   final Widget child;
 
   static ProviderContainer of(BuildContext context) {
-    final inherited =
-        context.dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>();
+    final inherited = context
+        .dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>();
     assert(inherited != null, 'No ProviderScope found in context');
     return inherited!.container;
   }
@@ -43,7 +43,8 @@ class _ProviderScopeState extends State<ProviderScope> {
   void didUpdateWidget(covariant ProviderScope oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 外部から別の container が渡されたら差し替え
-    if (widget.container != null && !identical(widget.container, oldWidget.container)) {
+    if (widget.container != null &&
+        !identical(widget.container, oldWidget.container)) {
       _container = widget.container!;
     }
   }
@@ -76,6 +77,10 @@ class _ProviderScopeInherited extends InheritedWidget {
       !identical(oldWidget.container, container);
 }
 
+/// ------------------------------------------------------------------
+/// Consumer（従来のステートフル包み）
+/// 内部で ref を注入して builder を呼ぶ
+/// ------------------------------------------------------------------
 class Consumer extends StatefulWidget {
   const Consumer({super.key, required this.builder});
   final ConsumerBuilder builder;
@@ -93,12 +98,11 @@ class _ConsumerState extends State<Consumer> {
 
   bool _rebuildScheduled = false; // 再描画の二重スケジュール防止
 
-  /// build 中でも安全に再描画を要求する（常にポストフレームで実行）
+  /// 常にポストフレームで再描画
   void _markNeedsBuildSafely() {
     if (!mounted) return;
     if (_rebuildScheduled) return;
     _rebuildScheduled = true;
-    // 念のため次フレームを保証
     if (!SchedulerBinding.instance.hasScheduledFrame) {
       WidgetsBinding.instance.scheduleFrame();
     }
@@ -134,7 +138,7 @@ class _ConsumerState extends State<Consumer> {
         final k = provider.key.toString();
         _watchedThisBuild.add(k);
         if (!_cancels.containsKey(k)) {
-          // 変更通知時に build 中の setState を避ける
+          // 現在値の即時通知が来ても、再描画は次フレームに延ばす
           final cancel = _container.listen<S>(provider, (_) {
             if (!mounted) return;
             _markNeedsBuildSafely();
@@ -147,8 +151,9 @@ class _ConsumerState extends State<Consumer> {
     final child = widget.builder(context, ref);
 
     // 今回の build で参照しなかった購読を解除
-    final toRemove =
-        _cancels.keys.where((k) => !_watchedThisBuild.contains(k)).toList();
+    final toRemove = _cancels.keys
+        .where((k) => !_watchedThisBuild.contains(k))
+        .toList();
     for (final k in toRemove) {
       _cancels.remove(k)?.call();
     }
@@ -156,7 +161,190 @@ class _ConsumerState extends State<Consumer> {
   }
 }
 
-/// UIで使うRef
+/// ------------------------------------------------------------------
+/// ConsumerWidget（Riverpod互換: build(BuildContext, WidgetRef)）
+///  - StatelessWidgetではなく Widget を直継承し、専用 Element が ref を注入
+/// ------------------------------------------------------------------
+abstract class ConsumerWidget extends Widget {
+  const ConsumerWidget({super.key});
+
+  @protected
+  Widget build(BuildContext context, WidgetRef ref);
+
+  @override
+  ConsumerWidgetElement createElement() => ConsumerWidgetElement(this);
+}
+
+class ConsumerWidgetElement extends ComponentElement {
+  ConsumerWidgetElement(ConsumerWidget super.widget);
+
+  ProviderContainer? _container;
+
+  // key文字列 -> 解除関数
+  final Map<String, VoidCallback> _cancels = {};
+  final Set<String> _watchedThisBuild = {};
+
+  bool _rebuildScheduled = false;
+
+  void _markNeedsBuildSafely() {
+    if (!mounted) return;
+    if (_rebuildScheduled) return;
+    _rebuildScheduled = true;
+    if (!SchedulerBinding.instance.hasScheduledFrame) {
+      WidgetsBinding.instance.scheduleFrame();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _rebuildScheduled = false;
+      markNeedsBuild();
+    });
+  }
+
+  @override
+  void unmount() {
+    for (final c in _cancels.values) {
+      c();
+    }
+    _cancels.clear();
+    super.unmount();
+  }
+
+  @override
+  Widget build() {
+    // Inherited を取得（依存関係を張るため build 内で取得）
+    _container ??= ProviderScope.of(this);
+
+    _watchedThisBuild.clear();
+
+    final ref = _WidgetRefImpl(
+      container: _container!,
+      onWatch: <S>(ProviderBase<S> provider) {
+        final k = provider.key.toString();
+        _watchedThisBuild.add(k);
+        if (!_cancels.containsKey(k)) {
+          final cancel = _container!.listen<S>(provider, (_) {
+            _markNeedsBuildSafely();
+          });
+          _cancels[k] = cancel;
+        }
+      },
+    );
+
+    final w = widget as ConsumerWidget;
+    final child = w.build(this, ref);
+
+    // 今回の build で参照しなかった購読を解除
+    final toRemove = _cancels.keys
+        .where((k) => !_watchedThisBuild.contains(k))
+        .toList();
+    for (final k in toRemove) {
+      _cancels.remove(k)?.call();
+    }
+
+    return child;
+  }
+}
+
+/// ------------------------------------------------------------------
+/// ConsumerStatefulWidget / ConsumerState（Riverpod互換）
+///  - ConsumerState は build(BuildContext) を実装し、ref はプロパティで利用
+///  - 専用 Element が ref 注入と購読管理を行う（state.buildを直接は呼ばない）
+/// ------------------------------------------------------------------
+abstract class ConsumerStatefulWidget extends StatefulWidget {
+  const ConsumerStatefulWidget({super.key});
+
+  @override
+  ConsumerStatefulElement createElement() => ConsumerStatefulElement(this);
+}
+
+abstract class ConsumerState<T extends ConsumerStatefulWidget>
+    extends State<T> {
+  late WidgetRef ref; // ← build(context) 内でこの ref を使う（Riverpod本家と同じ）
+}
+
+class ConsumerStatefulElement extends StatefulElement {
+  ConsumerStatefulElement(ConsumerStatefulWidget super.widget);
+
+  ProviderContainer? _container;
+
+  // key文字列 -> 解除関数
+  final Map<String, VoidCallback> _cancels = {};
+  final Set<String> _watchedThisBuild = {};
+
+  bool _rebuildScheduled = false;
+
+  void _markNeedsBuildSafely() {
+    if (!mounted) return;
+    if (_rebuildScheduled) return;
+    _rebuildScheduled = true;
+    if (!SchedulerBinding.instance.hasScheduledFrame) {
+      WidgetsBinding.instance.scheduleFrame();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _rebuildScheduled = false;
+      // Element の再描画要求（State.setState は使わない）
+      markNeedsBuild();
+    });
+  }
+
+  @override
+  void unmount() {
+    for (final c in _cancels.values) {
+      c();
+    }
+    _cancels.clear();
+    super.unmount();
+  }
+
+  @override
+  void performRebuild() {
+    // ProviderScope依存を張りつつ、Containerの変化に追従
+    final newContainer = ProviderScope.of(this);
+    if (!identical(newContainer, _container)) {
+      // Containerが差し替わったら既存購読を全破棄
+      for (final c in _cancels.values) {
+        c();
+      }
+      _cancels.clear();
+      _container = newContainer;
+    }
+
+    // 今回のbuildで参照された provider を計測するためリセット
+    _watchedThisBuild.clear();
+
+    // ref を注入（watch時に購読を張り、変更で再描画をポストフレームにスケジュール）
+    final st = state as ConsumerState;
+    st.ref = _WidgetRefImpl(
+      container: _container!,
+      onWatch: <S>(ProviderBase<S> provider) {
+        final k = provider.key.toString();
+        _watchedThisBuild.add(k);
+        if (!_cancels.containsKey(k)) {
+          final cancel = _container!.listen<S>(provider, (_) {
+            _markNeedsBuildSafely();
+          });
+          _cancels[k] = cancel;
+        }
+      },
+    );
+
+    // ← ここで「state.build(...)」は呼ばず、フレームワークに任せる
+    super.performRebuild();
+
+    // 今回のbuildで参照されなかった購読を解除
+    final toRemove = _cancels.keys
+        .where((k) => !_watchedThisBuild.contains(k))
+        .toList();
+    for (final k in toRemove) {
+      _cancels.remove(k)?.call();
+    }
+  }
+}
+
+/// ------------------------------------------------------------------
+/// WidgetRef 実装
+/// ------------------------------------------------------------------
 abstract class WidgetRef {
   ProviderContainer get container;
 
@@ -209,71 +397,5 @@ class _WidgetRefImpl implements WidgetRef {
   Future<T> refreshValue<T>(
     AsyncProvider<T> provider, {
     bool keepPrevious = true,
-  }) =>
-      container.refreshValue(provider, keepPrevious: keepPrevious);
-}
-
-/// ------------------------------------------------------------------
-/// ConsumerWidget
-/// ------------------------------------------------------------------
-/// RiverpodのAPIに倣った「Stateless + ref引数」のウィジェット。
-/// 使用例:
-///   class Header extends ConsumerWidget {
-///     const Header({super.key});
-///     @override
-///     Widget build(BuildContext context, WidgetRef ref) {
-///       final user = ref.watch(currentUser);
-///       ...
-///     }
-///   }
-abstract class ConsumerWidget extends StatelessWidget {
-  const ConsumerWidget({super.key});
-
-  /// サブクラスが実装するビルド（ref付き）
-  Widget buildWithRef(BuildContext context, WidgetRef ref);
-
-  /// StatelessWidgetのbuildを合成で実装（内部でConsumerを使う）
-  @override
-  Widget build(BuildContext context) {
-    return Consumer(builder: (context, ref) => buildWithRef(context, ref));
-  }
-}
-
-/// ------------------------------------------------------------------
-/// ConsumerStatefulWidget / ConsumerState
-/// ------------------------------------------------------------------
-/// RiverpodのAPIに倣った「Stateful + ref引数」のウィジェット。
-/// 使用例:
-///   class HomePage extends ConsumerStatefulWidget {
-///     const HomePage({super.key});
-///     @override
-///     ConsumerState<HomePage> createState() => _HomePageState();
-///   }
-///
-///   class _HomePageState extends ConsumerState<HomePage> {
-///     bool flag = false;
-///     @override
-///     Widget build(BuildContext context, WidgetRef ref) {
-///       final value = ref.watch(tickProvider);
-///       return SwitchListTile(
-///         value: flag,
-///         onChanged: (v) => setState(() => flag = v),
-///         title: Text('tick = $value'),
-///       );
-///     }
-///   }
-abstract class ConsumerStatefulWidget extends StatefulWidget {
-  const ConsumerStatefulWidget({super.key});
-}
-
-abstract class ConsumerState<T extends ConsumerStatefulWidget>
-    extends State<T> {
-  /// サブクラスが実装するビルド（ref付き）
-  Widget buildWithRef(BuildContext context, WidgetRef ref);
-
-  /// Stateのbuildを合成で実装（内部でConsumerを使う）
-  @override
-  Widget build(BuildContext context) {
-    return Consumer(builder: (context, ref) => buildWithRef(context, ref));
-  }
+  }) => container.refreshValue(provider, keepPrevious: keepPrevious);
 }
