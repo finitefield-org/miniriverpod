@@ -1,0 +1,1127 @@
+// ignore_for_file: unnecessary_this, unnecessary_cast
+
+import 'dart:async';
+
+/// ------------------------------
+/// AsyncValue<T>
+/// ------------------------------
+
+sealed class AsyncValue<T> {
+  const AsyncValue();
+
+  bool get isLoading => this is AsyncLoading<T>;
+  bool get hasError => this is AsyncError<T>;
+
+  T? get valueOrNull => switch (this) {
+    AsyncData<T>(:final value) => value,
+    _ => null,
+  };
+}
+
+final class AsyncLoading<T> extends AsyncValue<T> {
+  const AsyncLoading({this.previous});
+  final T? previous;
+
+  @override
+  String toString() => 'AsyncLoading(previous: $previous)';
+}
+
+final class AsyncData<T> extends AsyncValue<T> {
+  const AsyncData(this.value, {this.isRefreshing = false});
+  final T value;
+  final bool isRefreshing;
+
+  @override
+  String toString() => 'AsyncData(value: $value, refreshing: $isRefreshing)';
+}
+
+final class AsyncError<T> extends AsyncValue<T> {
+  const AsyncError(this.error, this.stack, {this.previous});
+  final Object error;
+  final StackTrace stack;
+  final T? previous;
+
+  @override
+  String toString() => 'AsyncError(error: $error)';
+}
+
+/// ------------------------------
+/// ProviderKey = (type + args)
+/// ------------------------------
+
+final class ProviderKey {
+  ProviderKey(this.type, this.argsHash);
+  final String type;
+  final int argsHash;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProviderKey && other.type == type && other.argsHash == argsHash;
+
+  @override
+  int get hashCode => Object.hash(type, argsHash);
+
+  @override
+  String toString() => 'ProviderKey($type#$argsHash)';
+}
+
+int _hashArgs(Object? args) {
+  if (args == null) return 0;
+  if (args is List) return Object.hashAll(args.map(_hashArgs));
+  if (args is Map) {
+    final entries = args.entries.toList()
+      ..sort((a, b) => a.key.toString().compareTo(b.key.toString()));
+    return Object.hashAll(
+      entries.map((e) => Object.hash(_hashArgs(e.key), _hashArgs(e.value))),
+    );
+  }
+  return args.hashCode;
+}
+
+/// ------------------------------
+/// ProviderBase<State>
+/// ------------------------------
+
+abstract class ProviderBase<State> {
+  const ProviderBase();
+
+  /// familyの等価性材料（==相当）。必要に応じてoverride。
+  Object? get args => null;
+
+  /// args+型名からKeyを生成
+  ProviderKey get key => ProviderKey(runtimeType.toString(), _hashArgs(args));
+
+  /// 未購読で自動破棄するか
+  bool get autoDispose => false;
+
+  /// 自動破棄の遅延
+  Duration get autoDisposeDelay => Duration.zero;
+}
+
+/// ------------------------------
+/// Provider<T>（同期）
+/// ------------------------------
+class Provider<T> extends ProviderBase<T> {
+  /// Riverpod互換: Provider((ref) => value, autoDispose: ...)
+  Provider(
+    T Function(Ref ref) builder, {
+    bool autoDispose = false,
+    Duration autoDisposeDelay = Duration.zero,
+  }) : _builder = builder,
+       _autoDispose = autoDispose,
+       _autoDisposeDelay = autoDisposeDelay;
+
+  /// サブクラス用: `class X extends Provider<T> { X(): super.subclass(); }`
+  Provider.subclass({
+    bool autoDispose = false,
+    Duration autoDisposeDelay = Duration.zero,
+  }) : _builder = null,
+       _autoDispose = autoDispose,
+       _autoDisposeDelay = autoDisposeDelay;
+
+  final T Function(Ref ref)? _builder;
+  final bool _autoDispose;
+  final Duration _autoDisposeDelay;
+
+  @override
+  bool get autoDispose => _autoDispose || super.autoDispose;
+
+  @override
+  Duration get autoDisposeDelay => _autoDisposeDelay;
+
+  T build(Ref ref) {
+    final b = _builder;
+    if (b == null) {
+      throw UnimplementedError(
+        'Override build(ref) in your subclass, or use Provider((ref) => ...).',
+      );
+    }
+    return b(ref);
+  }
+
+  // --- mutation helpers ---
+  Call<R> run<R>(Future<R> Function(Ref ref) body) => _RunCall<R>(this, body);
+
+  MutationToken<R> mutation<R>([Symbol? symbol]) => MutationToken<R>(
+    owner: this,
+    symbol: symbol ?? Symbol('${runtimeType}#${R.runtimeType}'),
+  );
+
+  Call<R> mutate<R>(
+    MutationToken<R> token,
+    Future<R> Function(Ref ref) body, {
+    Concurrency concurrency = Concurrency.concurrent,
+  }) => _MutateCall<R>(this, token, body, concurrency: concurrency);
+}
+
+/// ------------------------------
+/// AsyncProvider<T>（非同期）
+/// Future/Stream統合: buildAsyncはFutureOr<T>, ref.emit(stream)でStream結合
+/// ------------------------------
+class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
+  /// Riverpod互換: AsyncProvider((ref) async => value, autoDispose: ...)
+  AsyncProvider(
+    FutureOr<T> Function(Ref ref) builder, {
+    bool autoDispose = false,
+    Duration autoDisposeDelay = Duration.zero,
+  }) : _builder = builder,
+       _autoDispose = autoDispose,
+       _autoDisposeDelay = autoDisposeDelay;
+
+  /// サブクラス用: `class Y extends AsyncProvider<T> { Y(): super.subclass(); }`
+  AsyncProvider.subclass({
+    bool autoDispose = false,
+    Duration autoDisposeDelay = Duration.zero,
+  }) : _builder = null,
+       _autoDispose = autoDispose,
+       _autoDisposeDelay = autoDisposeDelay;
+
+  final FutureOr<T> Function(Ref ref)? _builder;
+  final bool _autoDispose;
+  final Duration _autoDisposeDelay;
+
+  @override
+  bool get autoDispose => _autoDispose || super.autoDispose;
+
+  @override
+  Duration get autoDisposeDelay => _autoDisposeDelay;
+
+  FutureOr<T> buildAsync(Ref ref) {
+    final b = _builder;
+    if (b == null) {
+      throw UnimplementedError(
+        'Override buildAsync(ref) in your subclass, or use AsyncProvider((ref) async => ...).',
+      );
+    }
+    return b(ref);
+  }
+
+  /// `ref.watch(p.future)` 相当のセレクタProvider
+  Provider<Future<T>> get future => Provider<Future<T>>(
+    (ref) async {
+      final av = ref.watch(this);
+      if (av case AsyncData<T>(:final value)) return value;
+
+      final comp = Completer<T>();
+      final cancel = ref.container.listen<AsyncValue<T>>(this, (next) {
+        switch (next) {
+          case AsyncData<T>(:final value):
+            if (!comp.isCompleted) comp.complete(value);
+          case AsyncError<T>(:final error, :final stack):
+            if (!comp.isCompleted) comp.completeError(error, stack);
+          default:
+            break;
+        }
+      });
+      if (av case AsyncError<T>(:final error, :final stack)) {
+        if (!comp.isCompleted) comp.completeError(error, stack);
+      }
+      comp.future.whenComplete(cancel);
+      return comp.future;
+    },
+    autoDispose: true,
+  );
+
+  // --- 正しい T で AsyncValue<T> を生成するためのヘルパ ---
+  AsyncValue<T> makeLoading([T? previous]) =>
+      AsyncLoading<T>(previous: previous);
+  AsyncValue<T> makeData(T value) => AsyncData<T>(value);
+  AsyncValue<T> makeRefreshing(T value) =>
+      AsyncData<T>(value, isRefreshing: true);
+  AsyncValue<T> makeError(Object e, StackTrace st, [T? previous]) =>
+      AsyncError<T>(e, st, previous: previous);
+
+  // --- mutation helpers ---
+  Call<R> run<R>(Future<R> Function(Ref ref) body) => _RunCall<R>(this, body);
+
+  MutationToken<R> mutation<R>([Symbol? symbol]) => MutationToken<R>(
+    owner: this,
+    symbol: symbol ?? Symbol('${runtimeType}#${R.runtimeType}'),
+  );
+
+  Call<R> mutate<R>(
+    MutationToken<R> token,
+    Future<R> Function(Ref ref) body, {
+    Concurrency concurrency = Concurrency.concurrent,
+  }) => _MutateCall<R>(this, token, body, concurrency: concurrency);
+}
+
+/// ------------------------------
+/// Mutation primitives + Concurrency
+/// ------------------------------
+
+/// Concurrency ポリシー
+enum Concurrency {
+  /// 同時実行（既定）
+  concurrent,
+
+  /// 直列実行（FIFO）
+  queue,
+
+  /// 最新のみ有効（前の実行はキャンセル扱い）
+  restart,
+
+  /// 実行中なら新規を破棄
+  dropLatest,
+}
+
+sealed class MutationState<T> {
+  const MutationState();
+}
+
+final class IdleMutationState<T> extends MutationState<T> {
+  const IdleMutationState();
+  @override
+  String toString() => 'Idle';
+}
+
+final class PendingMutationState<T> extends MutationState<T> {
+  PendingMutationState();
+  @override
+  String toString() => 'Pending';
+}
+
+final class SuccessMutationState<T> extends MutationState<T> {
+  SuccessMutationState(this.value);
+  final T value;
+  @override
+  String toString() => 'Success';
+}
+
+final class ErrorMutationState<T> extends MutationState<T> {
+  ErrorMutationState(this.error, this.stack);
+  final Object error;
+  final StackTrace stack;
+  @override
+  String toString() => 'Error($error)';
+}
+
+/// 破棄・キャンセル用の例外（UIで message を見たい場合に使えます）
+class DroppedMutation implements Exception {
+  DroppedMutation([this.reason = '']);
+  final String reason;
+  @override
+  String toString() => 'DroppedMutation($reason)';
+}
+
+class CancelledMutation implements Exception {
+  CancelledMutation([this.reason = '']);
+  final String reason;
+  @override
+  String toString() => 'CancelledMutation($reason)';
+}
+
+/// MutationTokenをProvider化して `ref.watch(token)` を可能にする
+final class MutationToken<T> extends ProviderBase<MutationState<T>> {
+  const MutationToken({required this.owner, required this.symbol});
+  final ProviderBase<dynamic> owner;
+  final Symbol symbol;
+
+  @override
+  Object? get args => [owner.key.toString(), symbol];
+
+  @override
+  bool get autoDispose => true; // トークンは未購読なら破棄してよい
+
+  // 追加: 正しい型 T で初期状態を生成
+  MutationState<T> initialState() => IdleMutationState<T>();
+}
+
+abstract class Call<R> {
+  ProviderBase<dynamic> get owner;
+  Future<R> Function(Ref ref) get body;
+  MutationToken<R>? get token;
+  Concurrency get concurrency;
+}
+
+final class _RunCall<R> implements Call<R> {
+  _RunCall(this.owner, this.body);
+  @override
+  final ProviderBase<dynamic> owner;
+  @override
+  final Future<R> Function(Ref ref) body;
+  @override
+  MutationToken<R>? get token => null;
+  @override
+  Concurrency get concurrency => Concurrency.concurrent;
+}
+
+final class _MutateCall<R> implements Call<R> {
+  _MutateCall(
+    this.owner,
+    this.token,
+    this.body, {
+    this.concurrency = Concurrency.concurrent,
+  });
+  @override
+  final ProviderBase<dynamic> owner;
+  @override
+  final MutationToken<R> token;
+  @override
+  final Future<R> Function(Ref ref) body;
+  @override
+  final Concurrency concurrency;
+}
+
+/// ------------------------------
+/// Scope（UIでのfallback注入用のトークン）
+/// ------------------------------
+
+final class Scope<T> {
+  const Scope.required([this.debugName]);
+  final String? debugName;
+
+  ScopeOverride<T> overrideWithValue(T value) => ScopeOverride<T>(this, value);
+}
+
+final class ScopeOverride<T> {
+  ScopeOverride(this.scope, this.value);
+  final Scope<T> scope;
+  final T value;
+}
+
+/// ------------------------------
+/// 内部ノード（コンテナ保持）
+/// ------------------------------
+
+abstract class _Node<State> {
+  _Node(this.key, {required this.autoDispose, required this.autoDisposeDelay});
+  final ProviderKey key;
+
+  State get state;
+  set state(State s);
+
+  // --- autoDispose 管理 ---
+  final bool autoDispose;
+  final Duration autoDisposeDelay;
+  int _watchers = 0;
+  int _keeps = 0;
+  Timer? _disposeTimer;
+
+  void _cancelDisposeTimer() {
+    _disposeTimer?.cancel();
+    _disposeTimer = null;
+  }
+
+  void addWatcher(ProviderContainer c) {
+    _watchers++;
+    _cancelDisposeTimer();
+  }
+
+  void removeWatcher(ProviderContainer c) {
+    if (_watchers > 0) _watchers--;
+    _maybeScheduleDispose(c);
+  }
+
+  KeepAliveLink keepAlive(ProviderContainer c) {
+    _keeps++;
+    _cancelDisposeTimer();
+    return KeepAliveLink._(() {
+      if (_keeps > 0) _keeps--;
+      _maybeScheduleDispose(c);
+    });
+  }
+
+  void _maybeScheduleDispose(ProviderContainer c) {
+    if (!autoDispose) return;
+    if (_watchers == 0 && _keeps == 0) {
+      if (_disposeTimer != null) return;
+      final delay = autoDisposeDelay;
+      _disposeTimer = Timer(delay, () {
+        if (_watchers == 0 && _keeps == 0) {
+          c._disposeNode(key);
+        }
+      });
+    }
+  }
+
+  // --- LIFECYCLE ---
+  final List<void Function()> _disposeCallbacks = [];
+
+  void addDispose(void Function() cb) => _disposeCallbacks.add(cb);
+
+  void runDisposers() {
+    for (var i = _disposeCallbacks.length - 1; i >= 0; i--) {
+      try {
+        _disposeCallbacks[i]();
+      } catch (_) {}
+    }
+    _disposeCallbacks.clear();
+  }
+
+  void dispose(); // subclassで実装（controller/streamを閉じる）
+}
+
+final class _SyncNode<T> extends _Node<T> {
+  _SyncNode(
+    super.key,
+    this._state, {
+    required super.autoDispose,
+    required super.autoDisposeDelay,
+  });
+
+  T _state;
+
+  final _controller = StreamController<T>.broadcast();
+
+  @override
+  T get state => _state;
+
+  @override
+  set state(T s) {
+    _state = s;
+    _controller.add(s);
+  }
+
+  @override
+  void dispose() {
+    runDisposers();
+    _controller.close();
+    _cancelDisposeTimer();
+  }
+}
+
+/// Asyncノードは Provider の State 型 `S`（= AsyncValue<T>）で保持する
+final class _AsyncNode<S> extends _Node<S> {
+  _AsyncNode(
+    super.key,
+    this._state, {
+    required super.autoDispose,
+    required super.autoDisposeDelay,
+  });
+
+  S _state;
+  StreamSubscription? _sub;
+
+  final _controller = StreamController<S>.broadcast();
+
+  @override
+  S get state => _state;
+
+  @override
+  set state(S s) {
+    _state = s;
+    _controller.add(s);
+  }
+
+  @override
+  void dispose() {
+    runDisposers();
+    _sub?.cancel();
+    _sub = null;
+    _controller.close();
+    _cancelDisposeTimer();
+  }
+}
+
+/// keepAlive のハンドル
+final class KeepAliveLink {
+  KeepAliveLink._(this._onClose);
+  final void Function() _onClose;
+  bool _closed = false;
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _onClose();
+  }
+}
+
+/// ------------------------------
+/// ProviderContainer / Ref 実装
+/// ------------------------------
+
+class ProviderContainer {
+  ProviderContainer({List<ScopeOverride<dynamic>> overrides = const []}) {
+    for (final o in overrides) {
+      _scopes[o.scope] = o.value;
+    }
+  }
+
+  final Map<ProviderKey, _Node<dynamic>> _nodes = {};
+  final Map<ProviderKey, List<void Function()>> _pendingDisposers = {};
+  final Map<ProviderKey, ProviderBase<dynamic>> _providers = {};
+  final Map<Object, Object?> _cache = {};
+  final Map<Scope<dynamic>, dynamic> _scopes = {};
+
+  // Mutationストア: (ownerKey|symbol) -> state/stream
+  final Map<String, MutationState<dynamic>> _mutations = {};
+  final Map<String, StreamController<MutationState<dynamic>>> _mutationStreams =
+      {};
+
+  // Concurrency 管理（tokenKey -> 状態）
+  final Map<String, _TokenConcurrencyState> _concStates = {};
+
+  /// スナップショットを読み取る（Provider/AsyncProvider/MutationToken いずれでもOK）
+  S read<S>(ProviderBase<S> provider) {
+    final _Node<S> n = _ensureNode<S>(provider);
+    return n.state;
+  }
+
+  /// 変更を購読（解除関数を返す）
+  void Function() listen<S>(
+    ProviderBase<S> provider,
+    void Function(S next) onData,
+  ) {
+    final n = _ensureNode<S>(provider);
+    n.addWatcher(this);
+    late final StreamSubscription sub;
+    if (n is _SyncNode<S>) {
+      sub = n._controller.stream.listen(onData);
+    } else if (n is _AsyncNode<S>) {
+      sub = n._controller.stream.listen(onData);
+    } else {
+      throw StateError('Unknown node type');
+    }
+    // 追加: 現在値を即時通知（初回の取りこぼし防止）
+    onData(n.state);
+    return () {
+      sub.cancel();
+      n.removeWatcher(this);
+    };
+  }
+
+  /// ---- invalidate / refresh ----
+
+  void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) {
+    final _Node<S> node =
+        _nodes[provider.key] as _Node<S>? ?? _ensureNode<S>(provider);
+
+    if (provider is Provider<S>) {
+      _rebuildSync(provider as Provider<S>, node as _SyncNode<S>);
+      return;
+    }
+
+    if (provider is AsyncProvider) {
+      final asyncNode = node as _AsyncNode<S>;
+      final ap = provider as AsyncProvider<dynamic>;
+
+      final cur = asyncNode.state;
+      final prev = (cur is AsyncValue) ? cur.valueOrNull : null;
+
+      // 再構築準備: disposer & stream cancel
+      asyncNode.runDisposers();
+      asyncNode._sub?.cancel();
+      asyncNode._sub = null;
+
+      if (keepPrevious && prev != null) {
+        asyncNode.state = (ap.makeRefreshing(prev) as S);
+      } else {
+        asyncNode.state = (ap.makeLoading(prev) as S);
+      }
+
+      final ref = Ref._(this, provider.key);
+      final res = ap.buildAsync(ref);
+
+      if (res is Future) {
+        res.then(
+          (value) => asyncNode.state = (ap.makeData(value) as S),
+          onError: (e, st) =>
+              asyncNode.state = (ap.makeError(e, st, prev) as S),
+        );
+      } else {
+        asyncNode.state = (ap.makeData(res) as S);
+      }
+      return;
+    }
+  }
+
+  T refresh<T>(Provider<T> provider) {
+    final node = _ensureNode(provider) as _SyncNode<T>;
+    return _rebuildSync(provider, node);
+  }
+
+  Future<T> refreshValue<T>(
+    AsyncProvider<T> provider, {
+    bool keepPrevious = true,
+  }) {
+    final node =
+        _ensureNode<AsyncValue<T>>(provider) as _AsyncNode<AsyncValue<T>>;
+    final prev = node.state.valueOrNull;
+
+    node.runDisposers();
+    node._sub?.cancel();
+    node._sub = null;
+
+    if (keepPrevious && prev != null) {
+      node.state = AsyncData<T>(prev, isRefreshing: true);
+    } else {
+      node.state = AsyncLoading<T>(previous: prev);
+    }
+
+    final ref = Ref._(this, provider.key);
+    final res = provider.buildAsync(ref);
+    if (res is Future<T>) {
+      return res.then(
+        (value) {
+          node.state = AsyncData<T>(value);
+          return value;
+        },
+        onError: (e, st) {
+          node.state = AsyncError<T>(e, st, previous: prev);
+          return Future<T>.error(e, st);
+        },
+      );
+    } else {
+      node.state = AsyncData<T>(res);
+      return Future<T>.value(res);
+    }
+  }
+
+  /// ---- Mutation / Concurrency ----
+
+  Future<R> invoke<R>(Call<R> call) async {
+    final tok = call.token;
+    // token を持たない run() は従来通り
+    if (tok == null) {
+      return _executeSimple<R>(call);
+    }
+
+    final key = _mutationKey(tok);
+    switch (call.concurrency) {
+      case Concurrency.concurrent:
+        return _executeSimple<R>(call); // トラッキングなし
+      case Concurrency.queue:
+        return _enqueue<R>(key, call);
+      case Concurrency.restart:
+        return _restart<R>(key, call);
+      case Concurrency.dropLatest:
+        return _dropLatest<R>(key, call);
+    }
+  }
+
+  // ---- concurrent: 今まで通り即実行（MutationStateはその都度上書き） ----
+  Future<R> _executeSimple<R>(Call<R> call) async {
+    final tok = call.token;
+    final ref = Ref._(this, call.owner.key); // 追跡なし
+
+    if (tok != null) _setMutation<R>(tok, PendingMutationState<R>());
+
+    try {
+      final result = await call.body(ref);
+      if (tok != null) _setMutation<R>(tok, SuccessMutationState<R>(result));
+      return result;
+    } catch (e, st) {
+      if (tok != null) _setMutation<R>(tok, ErrorMutationState<R>(e, st));
+      rethrow;
+    }
+  }
+
+  // ---- queue: FIFOで直列実行 ----
+  Future<R> _enqueue<R>(String key, Call<R> call) {
+    final state = _stateFor(key);
+    final completer = Completer<R>();
+    state.queue.add(_QueuedCall<R>(call, completer)); // ★ R を保ったまま格納
+    _startNextIfIdle(key);
+    return completer.future;
+  }
+
+  void _startNextIfIdle(String key) {
+    final state = _stateFor(key);
+    if (state.active != null) return;
+    if (state.queue.isEmpty) return;
+    final _QueuedOp item = state.queue.removeAt(0);
+
+    final runId = ++state.nextRunId;
+    state.active = _Active(runId);
+
+    // ★ キュー要素自身が R で _executeTracked<R> を呼ぶ
+    item.run(this, key, runId).whenComplete(() {
+      if (state.active?.runId == runId) state.active = null;
+      // 続きがあれば起動
+      _startNextIfIdle(key);
+    });
+  }
+
+  // ---- restart: 既存実行をキャンセル扱い、新しいものだけ実行 ----
+  Future<R> _restart<R>(String key, Call<R> call) {
+    final state = _stateFor(key);
+
+    // 実行中を「無効化」 (= runId差し替え)。キューは破棄（Dropped）
+    state.active = null; // いったん無効化（古いrunIdはもはやcurrentではない）
+    if (state.queue.isNotEmpty) {
+      for (final q in state.queue) {
+        q.drop(DroppedMutation('restart: queue cleared'));
+      }
+      state.queue.clear();
+    }
+
+    final runId = ++state.nextRunId;
+    state.active = _Active(runId);
+
+    return _executeTracked<R>(key, runId, call).whenComplete(() {
+      final st = _stateFor(key);
+      if (st.active?.runId == runId) st.active = null;
+    });
+  }
+
+  // ---- dropLatest: 実行中なら捨てる ----
+  Future<R> _dropLatest<R>(String key, Call<R> call) {
+    final state = _stateFor(key);
+    if (state.active != null) {
+      return Future<R>.error(DroppedMutation('dropLatest: busy'));
+    }
+    final runId = ++state.nextRunId;
+    state.active = _Active(runId);
+    return _executeTracked<R>(key, runId, call).whenComplete(() {
+      final st = _stateFor(key);
+      if (st.active?.runId == runId) st.active = null;
+    });
+  }
+
+  /// 実行（tracked版）: runId が current のときだけ MutationState を更新
+  Future<R> _executeTracked<R>(String key, int runId, Call<R> call) async {
+    final tok = call.token!;
+    final ref = Ref._(this, call.owner.key, key, runId);
+
+    // 開始 -> Pending
+    _setMutation<R>(tok, PendingMutationState<R>());
+
+    try {
+      final result = await call.body(ref);
+
+      if (_isRunCurrent(key, runId)) {
+        _setMutation<R>(tok, SuccessMutationState<R>(result));
+      } else {
+        // 途中で無効化された（restartなど）→ Cancel 扱い
+        throw CancelledMutation('runId changed during execution');
+      }
+      return result;
+    } catch (e, st) {
+      if (e is CancelledMutation) {
+        // キャンセル扱い：現在のrunではないため状態は触らない
+        return Future<R>.error(e, st);
+      }
+      if (_isRunCurrent(key, runId)) {
+        _setMutation<R>(tok, ErrorMutationState<R>(e, st));
+      }
+      return Future<R>.error(e, st);
+    }
+  }
+
+  // --- Concurrency helpers ---
+  _TokenConcurrencyState _stateFor(String key) =>
+      _concStates.putIfAbsent(key, () => _TokenConcurrencyState());
+
+  bool _isRunCurrent(String key, int runId) {
+    final st = _concStates[key];
+    return st != null && st.active != null && st.active!.runId == runId;
+  }
+
+  /// Scopeの値を取得（未設定ならStateError）
+  T getScope<T>(Scope<T> s) {
+    if (!_scopes.containsKey(s)) {
+      throw StateError(
+        'Scope value not provided: ${s.debugName ?? s.toString()}',
+      );
+    }
+    return _scopes[s] as T;
+  }
+
+  /// コンテナ全体の破棄
+  void dispose() {
+    for (final node in _nodes.values) {
+      node.dispose();
+    }
+    _nodes.clear();
+
+    for (final ctrl in _mutationStreams.values) {
+      ctrl.close();
+    }
+    _mutationStreams.clear();
+    _mutations.clear();
+
+    _cache.clear();
+    _scopes.clear();
+
+    _concStates.clear();
+    _pendingDisposers.clear();
+    _providers.clear();
+  }
+
+  // ------ internal: ノード確保/再構築/helpers ------
+
+  _Node<S> _ensureNode<S>(ProviderBase<S> provider) {
+    final existing = _nodes[provider.key];
+    if (existing != null) return existing as _Node<S>;
+
+    // --- Provider（同期） ---
+    if (provider is Provider) {
+      final ref = Ref._(this, provider.key);
+      final value = (provider as Provider<S>).build(ref);
+      final node = _SyncNode<S>(
+        provider.key,
+        value,
+        autoDispose: provider.autoDispose,
+        autoDisposeDelay: provider.autoDisposeDelay,
+      );
+
+      // 登録 & pending onDispose を移送
+      _providers[provider.key] = provider;
+      _nodes[provider.key] = node as _Node<dynamic>;
+      final pend = _pendingDisposers.remove(provider.key);
+      if (pend != null) {
+        for (final cb in pend) node.addDispose(cb);
+      }
+      return node;
+    }
+
+    // --- AsyncProvider（非同期） ---
+    if (provider is AsyncProvider) {
+      final ap = provider as AsyncProvider<dynamic>;
+      final node = _AsyncNode<S>(
+        provider.key,
+        (ap.makeLoading(null) as S), // 初期値は型付き Loading
+        autoDispose: provider.autoDispose,
+        autoDisposeDelay: provider.autoDisposeDelay,
+      );
+
+      // 先に登録（buildAsync内から onDispose/emit を安全に呼べる）
+      _providers[provider.key] = provider;
+      _nodes[provider.key] = node as _Node<dynamic>;
+      final pend = _pendingDisposers.remove(provider.key);
+      if (pend != null) {
+        for (final cb in pend) node.addDispose(cb);
+      }
+
+      // buildAsyncを実行
+      final ref = Ref._(this, provider.key);
+      final res = ap.buildAsync(ref);
+      if (res is Future) {
+        res.then(
+          (value) => node.state = (ap.makeData(value) as S),
+          onError: (e, st) => node.state = (ap.makeError(e, st) as S),
+        );
+      } else {
+        node.state = (ap.makeData(res) as S);
+      }
+      return node;
+    }
+
+    // --- MutationToken（副作用トークン） ---
+    if (provider is MutationToken) {
+      final k = _mutationKey(provider as MutationToken);
+      // トークンに正しい T で初期値を作らせる（dynamic で呼んで実体は T）
+      final init =
+          (_mutations[k] as MutationState<dynamic>?) ??
+          (provider as dynamic).initialState();
+
+      final node = _SyncNode<S>(
+        provider.key,
+        (init as S),
+        autoDispose: provider.autoDispose,
+        autoDisposeDelay: provider.autoDisposeDelay,
+      );
+      final ctrl = _mutationStreams.putIfAbsent(
+        k,
+        () => StreamController<MutationState<dynamic>>.broadcast(),
+      );
+      final sub = ctrl.stream.listen((s) => node.state = (s as S));
+      node.addDispose(sub.cancel);
+
+      _providers[provider.key] = provider;
+      _nodes[provider.key] = node as _Node<dynamic>;
+      // pending は通常発生しないが、あれば移送
+      final pend2 = _pendingDisposers.remove(provider.key);
+      if (pend2 != null) {
+        for (final cb in pend2) node.addDispose(cb);
+      }
+      return node;
+    }
+
+    throw UnsupportedError('Unknown provider type: ${provider.runtimeType}');
+  }
+
+  T _rebuildSync<T>(Provider<T> provider, _SyncNode<T> node) {
+    node.runDisposers();
+    final ref = Ref._(this, provider.key);
+    final value = provider.build(ref);
+    node.state = value;
+    return value;
+  }
+
+  void _setMutation<T>(MutationToken<T> token, MutationState<T> state) {
+    final key = _mutationKey(token);
+    _mutations[key] = state;
+    final ctrl = _mutationStreams.putIfAbsent(
+      key,
+      () => StreamController.broadcast(),
+    );
+    ctrl.add(state);
+  }
+
+  String _mutationKey(MutationToken token) =>
+      '${token.owner.key}|${token.symbol}';
+
+  void _addDisposeCallback(ProviderKey key, void Function() cb) {
+    final node = _nodes[key];
+    if (node != null) {
+      node.addDispose(cb);
+      return;
+    }
+    // まだノードが無い（build中など）→ 一時退避しておき、作成時に移送
+    _pendingDisposers.putIfAbsent(key, () => <void Function()>[]).add(cb);
+  }
+
+  void _disposeNode(ProviderKey key) {
+    final node = _nodes.remove(key);
+    node?.dispose();
+  }
+
+  KeepAliveLink _keepAlive(ProviderKey key) {
+    final node = _nodes[key];
+    if (node == null) {
+      throw StateError('keepAlive called outside of provider build?');
+    }
+    return node.keepAlive(this);
+  }
+}
+
+/// Concurrency 管理用の内部状態
+final class _TokenConcurrencyState {
+  _Active? active;
+  int nextRunId = 0;
+  final List<_QueuedOp> queue = <_QueuedOp>[];
+}
+
+final class _Active {
+  _Active(this.runId);
+  final int runId;
+}
+
+/// queue 用の非ジェネリックなベース
+abstract class _QueuedOp {
+  /// runId 単位で実行（内部で _executeTracked<R> を呼ぶ）
+  Future<void> run(ProviderContainer c, String key, int runId);
+
+  /// キューから破棄された時に呼ぶ（completer をエラーで完了）
+  void drop(Object error);
+}
+
+/// 元の型 R を保持したまま動く queue 要素
+final class _QueuedCall<R> implements _QueuedOp {
+  _QueuedCall(this.call, this.completer);
+  final Call<R> call;
+  final Completer<R> completer;
+
+  @override
+  Future<void> run(ProviderContainer c, String key, int runId) async {
+    try {
+      final v = await c._executeTracked<R>(key, runId, call);
+      if (!completer.isCompleted) completer.complete(v);
+    } catch (e, st) {
+      if (!completer.isCompleted) completer.completeError(e, st);
+    }
+  }
+
+  @override
+  void drop(Object error) {
+    if (!completer.isCompleted) {
+      completer.completeError(error);
+    }
+  }
+}
+
+/// Ref: Provider実行/ミューテーション実行の文脈
+class Ref {
+  Ref._(this.container, this._ownerKey, [this._mutationKey, this._runId]);
+
+  final ProviderContainer container;
+  final ProviderKey _ownerKey;
+
+  // Concurrency トラッキング（mutate呼び出しからのみ設定）
+  final String? _mutationKey;
+  final int? _runId;
+
+  /// このRefが属するミューテーションがキャンセル扱い（restart等）かどうか
+  bool get isCancelled =>
+      _mutationKey != null &&
+      _runId != null &&
+      !container._isRunCurrent(_mutationKey, _runId);
+
+  /// キャンセルなら例外を投げる（任意で利用可）
+  void checkCancelled() {
+    if (isCancelled) throw CancelledMutation('ref.checkCancelled()');
+  }
+
+  // ---- read/watch系 ----
+  S watch<S>(ProviderBase<S> provider) => container.read(provider);
+
+  // ---- state書き換え（ownerのstateのみ） ----
+  set state(Object value) {
+    // restart等でキャンセル済みなら反映しない
+    if (isCancelled) {
+      throw CancelledMutation('state write after cancelled');
+    }
+    final node = container._nodes[_ownerKey];
+    if (node == null) throw StateError('State set on unknown provider.');
+    if (node is _SyncNode) {
+      node.state = value;
+    } else if (node is _AsyncNode) {
+      (node as _AsyncNode).state = value;
+    } else {
+      throw StateError('Invalid node type');
+    }
+  }
+
+  // ---- Stream emit（AsyncProvider専用） ----
+  void emit<T>(Stream<T> stream) {
+    if (isCancelled) {
+      throw CancelledMutation('emit after cancelled');
+    }
+    final node = container._nodes[_ownerKey];
+    if (node is _AsyncNode) {
+      final prov = container._providers[_ownerKey];
+      if (prov is! AsyncProvider) {
+        throw StateError('ref.emit can only be used inside AsyncProvider.');
+      }
+      // 既存の購読をキャンセルして差し替え
+      (node as _AsyncNode<dynamic>)._sub?.cancel();
+      (node as _AsyncNode<dynamic>)._sub = stream.listen(
+        (data) {
+          final dyn = (prov as AsyncProvider<dynamic>).makeData(data);
+          (node as _AsyncNode<dynamic>).state = dyn;
+        },
+        onError: (e, st) {
+          final prev = ((node as _AsyncNode<dynamic>).state is AsyncValue)
+              ? (((node as _AsyncNode<dynamic>).state as AsyncValue)
+                    .valueOrNull)
+              : null;
+          final dyn = (prov as AsyncProvider<dynamic>).makeError(e, st, prev);
+          (node as _AsyncNode<dynamic>).state = dyn;
+        },
+        cancelOnError: false,
+      );
+    } else {
+      throw StateError('ref.emit can only be used inside AsyncProvider.');
+    }
+  }
+
+  // ---- ミューテーション実行（糖衣） ----
+  Future<R> invoke<R>(Call<R> call) => container.invoke(call);
+
+  // ---- cache/deps（簡易） ----
+  T? cache<T>(Object key) => container._cache[key] as T?;
+  void cacheSet<T>(Object key, T value) => container._cache[key] = value;
+
+  // ---- Scope取得 ----
+  T scope<T>(Scope<T> s) => container.getScope(s);
+
+  // ---- invalidate / refresh（糖衣） ----
+  void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) =>
+      container.invalidate(provider, keepPrevious: keepPrevious);
+
+  T refresh<T>(Provider<T> provider) => container.refresh(provider);
+
+  Future<T> refreshValue<T>(
+    AsyncProvider<T> provider, {
+    bool keepPrevious = true,
+  }) => container.refreshValue(provider, keepPrevious: keepPrevious);
+
+  // ---- onDispose（Providerのリビルド/破棄時） ----
+  void onDispose(void Function() cb) =>
+      container._addDisposeCallback(_ownerKey, cb);
+
+  // ---- keepAlive（autoDispose抑止） ----
+  KeepAliveLink keepAlive() => container._keepAlive(_ownerKey);
+}

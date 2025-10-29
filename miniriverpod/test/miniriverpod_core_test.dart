@@ -1,0 +1,344 @@
+import 'dart:async';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fake_async/fake_async.dart';
+
+import 'package:miniriverpod/miniriverpod_core.dart';
+
+void main() {
+  group('Provider (sync)', () {
+    test('read / invalidate / refresh', () async {
+      var built = 0;
+      var disposed = 0;
+
+      final p = Provider<int>(
+        (ref) {
+          built++;
+          ref.onDispose(() => disposed++);
+          return 1;
+        },
+      );
+
+      final c = ProviderContainer();
+      expect(c.read(p), 1);
+      expect(built, 1);
+
+      // invalidate → 同期ビルドが走る
+      c.invalidate(p);
+      expect(c.read(p), 1);
+      expect(built, 2);
+
+      // refresh → 値を返す
+      final v = c.refresh(p);
+      expect(v, 1);
+      expect(built, 3);
+
+      // 同期Providerは invalidate/refresh で onDispose が呼ばれる（rebuild時）
+      expect(disposed, 2); // invalidate + refresh で 2回
+      c.dispose();
+    });
+
+    test('autoDispose: watcher=0 で遅延破棄 & 再購読で再build', () {
+      fakeAsync((fa) {
+        var built = 0;
+        var disposed = 0;
+        final p = Provider<int>(
+          (ref) {
+            built++;
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 50),
+        );
+
+        final c = ProviderContainer();
+        // 購読開始
+        final cancel = c.listen<int>(p, (_) {});
+        // 即解除 → 遅延破棄スケジュール
+        cancel();
+
+        // まだ遅延中
+        expect(disposed, 0);
+        fa.elapse(const Duration(milliseconds: 49));
+        expect(disposed, 0);
+
+        // 遅延経過 → 破棄
+        fa.elapse(const Duration(milliseconds: 2));
+        expect(disposed, 1);
+
+        // 再購読で再build
+        final cancel2 = c.listen<int>(p, (_) {});
+        cancel2();
+        expect(built, 2);
+
+        c.dispose();
+      });
+    });
+  });
+
+  group('AsyncProvider (future)', () {
+    test('initial loading then data; future selector completes', () async {
+      final p = AsyncProvider<int>(
+        (ref) async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          return 42;
+        },
+      );
+
+      final c = ProviderContainer();
+
+      // 初期は Loading
+      final s0 = c.read(p);
+      expect(s0, isA<AsyncLoading<int>>());
+
+      // future selector は完了時に 42
+      final fut = c.read(p.future);
+      expect(fut, completion(42));
+
+      // 完了後は Data(42)
+      await fut;
+      final s1 = c.read(p);
+      expect(s1, isA<AsyncData<int>>());
+      expect((s1 as AsyncData<int>).value, 42);
+
+      c.dispose();
+    });
+
+    test('refreshValue keepPrevious=true / false', () async {
+      var count = 0;
+      final p = AsyncProvider<int>(
+        (ref) async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return ++count;
+        },
+      );
+      final c = ProviderContainer();
+
+      // 初回 fetch
+      await c.read(p.future); // 1
+      expect((c.read(p) as AsyncData<int>).value, 1);
+
+      // keepPrevious=true → Refreshingで前値を抱えたまま
+      final f1 = c.refreshValue(p, keepPrevious: true);
+      final s1 = c.read(p);
+      expect(s1, isA<AsyncData<int>>());
+      expect((s1 as AsyncData<int>).isRefreshing, true);
+      expect(s1.value, 1);
+      final v1 = await f1;
+      expect(v1, 2);
+      expect((c.read(p) as AsyncData<int>).value, 2);
+
+      // keepPrevious=false → Loadingに戻る
+      final f2 = c.refreshValue(p, keepPrevious: false);
+      final s2 = c.read(p);
+      expect(s2, isA<AsyncLoading<int>>());
+      final v2 = await f2;
+      expect(v2, 3);
+      expect((c.read(p) as AsyncData<int>).value, 3);
+
+      c.dispose();
+    });
+  });
+
+  group('AsyncProvider (stream emit + strict dispose)', () {
+    test('emit updates; invalidate cancels and rebinds', () async {
+      // Stream を外から操作できるように保持
+      final controllers = <StreamController<int>>[];
+      var disposed = 0;
+
+      final p = AsyncProvider<int>(
+        (ref) {
+          final ctrl = StreamController<int>();
+          controllers.add(ctrl);
+          ref.onDispose(() {
+            disposed++;
+            // 安全のため close
+            unawaited(ctrl.close());
+          });
+          ref.emit(ctrl.stream);
+          // 初期値（同期）を返すことで Loading を避ける
+          return 0;
+        },
+      );
+
+      final c = ProviderContainer();
+      final vals = <int?>[];
+
+      final cancel = c.listen<AsyncValue<int>>(p, (s) {
+        vals.add(s.valueOrNull);
+      });
+
+      // 初回: Data(0)
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(vals.last, 0);
+
+      // emit(1)
+      controllers.last.add(1);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(vals.last, 1);
+
+      // invalidate → 古いstream購読は解放される（onDisposeも呼ばれる）
+      c.invalidate(p, keepPrevious: true);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(disposed, greaterThanOrEqualTo(1));
+
+      // 新しい stream に emit(7)
+      controllers.last.add(7);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(vals.last, 7);
+
+      cancel();
+      c.dispose();
+    });
+  });
+
+  group('onDispose buffering during build', () {
+    test('sync Provider: onDispose registered before node is created', () {
+      var disposed = 0;
+      final p = Provider<int>(
+        (ref) {
+          // ノード登録前に onDispose を呼ぶ
+          ref.onDispose(() => disposed++);
+          return 123;
+        },
+      );
+      final c = ProviderContainer();
+      expect(c.read(p), 123);
+      // invalidate で onDispose が発火
+      c.invalidate(p);
+      expect(disposed, 1);
+      c.dispose();
+    });
+  });
+
+  group('Scope', () {
+    test('getScope returns injected value', () {
+      final token = Scope<String>.required('message');
+      final c = ProviderContainer(
+        overrides: [token.overrideWithValue('hello')],
+      );
+      expect(c.getScope(token), 'hello');
+      c.dispose();
+    });
+  });
+
+  group('Concurrency', () {
+    test('queue: executes sequentially in order', () async {
+      final counter = Provider<int>((ref) => 0);
+
+      final mutQueue = counter.mutation<int>(#q);
+
+      Call<int> addQ(int v, Duration delay) =>
+          counter.mutate(mutQueue, (ref) async {
+            await Future<void>.delayed(delay);
+            final next = ref.watch(counter) + v;
+            ref.state = next;
+            return next;
+          }, concurrency: Concurrency.queue);
+
+      final c = ProviderContainer();
+      final seen = <int>[];
+      final cancelCounter = c.listen<int>(counter, (v) => seen.add(v));
+      final states = <String>[];
+      final cancelMut = c.listen<MutationState<int>>(mutQueue, (s) {
+        states.add(s.runtimeType.toString());
+      });
+
+      final f1 = c.invoke(addQ(1, const Duration(milliseconds: 30)));
+      final f2 = c.invoke(addQ(1, const Duration(milliseconds: 10)));
+      final f3 = c.invoke(addQ(1, const Duration(milliseconds: 5)));
+
+      final r = await Future.wait<int>([f1, f2, f3]);
+      expect(r, [1, 2, 3]);
+      expect(c.read(counter), 3);
+
+      // 観測順は 1 → 2 → 3（listen直後の初期値0を除く）
+      final valueUpdates = seen.length >= 1 ? seen.sublist(1) : seen;
+      expect(valueUpdates, [1, 2, 3]);
+
+      // すべてのイベント配送が終わるのを待つ（マイクロタスク一巡）
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+
+      // MutationState の検証
+      // 先頭は Idle が必ず1回（listenの即時通知）
+      expect(states.first, 'IdleMutationState<int>');
+      final ms = states.skip(1).toList(); // Idle を除去
+
+      // 少なくとも最初は Pending、最後は Success で終わるはず
+      expect(ms.first.startsWith('PendingMutationState'), isTrue);
+      expect(ms.last.startsWith('SuccessMutationState'), isTrue);
+
+      // 成功は必ず3件（呼び出し回数ぶん）
+      final successCount = ms
+          .where((e) => e.startsWith('SuccessMutationState'))
+          .length;
+      expect(successCount, 3);
+
+      // Pending は環境依存で 2～3件（即時通知との競合で稀に1件落ちる）
+      final pendingCount = ms
+          .where((e) => e.startsWith('PendingMutationState'))
+          .length;
+      expect(pendingCount, inInclusiveRange(2, 3));
+
+      cancelCounter();
+      cancelMut();
+      c.dispose();
+    });
+
+    test('restart: newer run cancels previous one', () async {
+      final p = Provider<int>((ref) => 0);
+      final mut = p.mutation<void>(#restart);
+
+      Call<void> setAfter(Duration delay, int value) =>
+          p.mutate(mut, (ref) async {
+            await Future<void>.delayed(delay);
+            // 古い実行はここで cancel される可能性あり
+            // ref.state は cancel 済みだと CancelledMutation を投げる
+            ref.state = value;
+          }, concurrency: Concurrency.restart);
+
+      final c = ProviderContainer();
+      // ノードを先に生成しておく（ref.state が書けるように）
+      expect(c.read(p), 0);
+
+      // A(長い) → B(短い) の順で発火。Bが有効、Aは Cancelled。
+      final fA = c.invoke(setAfter(const Duration(milliseconds: 60), 1));
+      // すぐにB
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final fB = c.invoke(setAfter(const Duration(milliseconds: 10), 2));
+
+      // A は Cancelled、B は成功
+      await expectLater(fA, throwsA(isA<CancelledMutation>()));
+      await fB;
+
+      expect(c.read(p), 2);
+      c.dispose();
+    });
+
+    test('dropLatest: when busy, new calls are dropped', () async {
+      final p = Provider<int>((ref) => 0);
+      final mut = p.mutation<void>(#drop);
+
+      Call<void> incSlow(Duration delay) => p.mutate(mut, (ref) async {
+        await Future<void>.delayed(delay);
+        ref.state = ref.watch(p) + 1;
+      }, concurrency: Concurrency.dropLatest);
+
+      final c = ProviderContainer();
+
+      // 1本目を開始（長め）
+      final f1 = c.invoke(incSlow(const Duration(milliseconds: 60)));
+
+      // 実行中に2本目 → drop
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await expectLater(
+        c.invoke(incSlow(const Duration(milliseconds: 10))),
+        throwsA(isA<DroppedMutation>()),
+      );
+
+      await f1;
+      expect(c.read(p), 1);
+      c.dispose();
+    });
+  });
+}
