@@ -86,7 +86,7 @@ abstract class ProviderBase<State> {
   const ProviderBase();
 
   /// familyの等価性材料（==相当）。必要に応じてoverride。
-  Object? get args => null;
+  Record? get args => null;
 
   /// args+型名からKeyを生成
   ProviderKey get key => ProviderKey(runtimeType.toString(), _hashArgs(args));
@@ -109,10 +109,12 @@ class Provider<T> extends ProviderBase<T> {
     Duration autoDisposeDelay = Duration.zero,
   }) : _builder = builder,
        _autoDispose = autoDispose,
-       _autoDisposeDelay = autoDisposeDelay;
+       _autoDisposeDelay = autoDisposeDelay,
+       _args = null;
 
   /// サブクラス用: `class X extends Provider<T> { X(): super.subclass(); }`
-  Provider.subclass({
+  Provider.subclass(
+    this._args, {
     bool autoDispose = false,
     Duration autoDisposeDelay = Duration.zero,
   }) : _builder = null,
@@ -122,6 +124,10 @@ class Provider<T> extends ProviderBase<T> {
   final T Function(Ref ref)? _builder;
   final bool _autoDispose;
   final Duration _autoDisposeDelay;
+  final Record? _args;
+
+  @override
+  Record? get args => _args;
 
   @override
   bool get autoDispose => _autoDispose || super.autoDispose;
@@ -166,19 +172,26 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
     Duration autoDisposeDelay = Duration.zero,
   }) : _builder = builder,
        _autoDispose = autoDispose,
-       _autoDisposeDelay = autoDisposeDelay;
+       _autoDisposeDelay = autoDisposeDelay,
+       _args = null;
 
   /// サブクラス用: `class Y extends AsyncProvider<T> { Y(): super.subclass(); }`
   AsyncProvider.subclass({
+    required Record args,
     bool autoDispose = false,
     Duration autoDisposeDelay = Duration.zero,
   }) : _builder = null,
        _autoDispose = autoDispose,
-       _autoDisposeDelay = autoDisposeDelay;
+       _autoDisposeDelay = autoDisposeDelay,
+       _args = args;
 
   final FutureOr<T> Function(Ref ref)? _builder;
   final bool _autoDispose;
   final Duration _autoDisposeDelay;
+  final Record? _args;
+
+  @override
+  Record? get args => _args;
 
   @override
   bool get autoDispose => _autoDispose || super.autoDispose;
@@ -197,30 +210,27 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
   }
 
   /// `ref.watch(p.future)` 相当のセレクタProvider
-  Provider<Future<T>> get future => Provider<Future<T>>(
-    (ref) async {
-      final av = ref.watch(this);
-      if (av case AsyncData<T>(:final value)) return value;
+  Provider<Future<T>> get future => Provider<Future<T>>((ref) async {
+    final av = ref.watch(this);
+    if (av case AsyncData<T>(:final value)) return value;
 
-      final comp = Completer<T>();
-      final cancel = ref.container.listen<AsyncValue<T>>(this, (next) {
-        switch (next) {
-          case AsyncData<T>(:final value):
-            if (!comp.isCompleted) comp.complete(value);
-          case AsyncError<T>(:final error, :final stack):
-            if (!comp.isCompleted) comp.completeError(error, stack);
-          default:
-            break;
-        }
-      });
-      if (av case AsyncError<T>(:final error, :final stack)) {
-        if (!comp.isCompleted) comp.completeError(error, stack);
+    final comp = Completer<T>();
+    final cancel = ref.container.listen<AsyncValue<T>>(this, (next) {
+      switch (next) {
+        case AsyncData<T>(:final value):
+          if (!comp.isCompleted) comp.complete(value);
+        case AsyncError<T>(:final error, :final stack):
+          if (!comp.isCompleted) comp.completeError(error, stack);
+        default:
+          break;
       }
-      comp.future.whenComplete(cancel);
-      return comp.future;
-    },
-    autoDispose: true,
-  );
+    });
+    if (av case AsyncError<T>(:final error, :final stack)) {
+      if (!comp.isCompleted) comp.completeError(error, stack);
+    }
+    comp.future.whenComplete(cancel);
+    return comp.future;
+  }, autoDispose: true);
 
   // --- 正しい T で AsyncValue<T> を生成するためのヘルパ ---
   AsyncValue<T> makeLoading([T? previous]) =>
@@ -318,7 +328,7 @@ final class MutationToken<T> extends ProviderBase<MutationState<T>> {
   final Symbol symbol;
 
   @override
-  Object? get args => [owner.key.toString(), symbol];
+  Record? get args => (owner.key.toString(), symbol);
 
   @override
   bool get autoDispose => true; // トークンは未購読なら破棄してよい

@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter/scheduler.dart';
 import 'miniriverpod_core.dart';
 
 typedef ConsumerBuilder = Widget Function(BuildContext context, WidgetRef ref);
@@ -16,8 +17,8 @@ class ProviderScope extends StatefulWidget {
   final Widget child;
 
   static ProviderContainer of(BuildContext context) {
-    final inherited = context
-        .dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>();
+    final inherited =
+        context.dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>();
     assert(inherited != null, 'No ProviderScope found in context');
     return inherited!.container;
   }
@@ -28,10 +29,12 @@ class ProviderScope extends StatefulWidget {
 
 class _ProviderScopeState extends State<ProviderScope> {
   late ProviderContainer _container;
+  late final bool _ownsContainer; // 内部生成かどうか
 
   @override
   void initState() {
     super.initState();
+    _ownsContainer = widget.container == null;
     _container =
         widget.container ?? ProviderContainer(overrides: widget.overrides);
   }
@@ -39,10 +42,19 @@ class _ProviderScopeState extends State<ProviderScope> {
   @override
   void didUpdateWidget(covariant ProviderScope oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.container != null &&
-        !identical(widget.container, oldWidget.container)) {
+    // 外部から別の container が渡されたら差し替え
+    if (widget.container != null && !identical(widget.container, oldWidget.container)) {
       _container = widget.container!;
     }
+  }
+
+  @override
+  void dispose() {
+    // ProviderScope が内部で作ったコンテナだけ自動破棄
+    if (_ownsContainer) {
+      _container.dispose();
+    }
+    super.dispose();
   }
 
   @override
@@ -79,6 +91,24 @@ class _ConsumerState extends State<Consumer> {
   final Map<String, VoidCallback> _cancels = {};
   final Set<String> _watchedThisBuild = {};
 
+  bool _rebuildScheduled = false; // 再描画の二重スケジュール防止
+
+  /// build 中でも安全に再描画を要求する（常にポストフレームで実行）
+  void _markNeedsBuildSafely() {
+    if (!mounted) return;
+    if (_rebuildScheduled) return;
+    _rebuildScheduled = true;
+    // 念のため次フレームを保証
+    if (!SchedulerBinding.instance.hasScheduledFrame) {
+      WidgetsBinding.instance.scheduleFrame();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _rebuildScheduled = false;
+      setState(() {});
+    });
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -104,8 +134,10 @@ class _ConsumerState extends State<Consumer> {
         final k = provider.key.toString();
         _watchedThisBuild.add(k);
         if (!_cancels.containsKey(k)) {
+          // 変更通知時に build 中の setState を避ける
           final cancel = _container.listen<S>(provider, (_) {
-            if (mounted) setState(() {});
+            if (!mounted) return;
+            _markNeedsBuildSafely();
           });
           _cancels[k] = cancel;
         }
@@ -114,9 +146,9 @@ class _ConsumerState extends State<Consumer> {
 
     final child = widget.builder(context, ref);
 
-    final toRemove = _cancels.keys
-        .where((k) => !_watchedThisBuild.contains(k))
-        .toList();
+    // 今回の build で参照しなかった購読を解除
+    final toRemove =
+        _cancels.keys.where((k) => !_watchedThisBuild.contains(k)).toList();
     for (final k in toRemove) {
       _cancels.remove(k)?.call();
     }
@@ -156,6 +188,7 @@ class _WidgetRefImpl implements WidgetRef {
   @override
   S watch<S>(ProviderBase<S> provider) {
     _onWatch(provider);
+    // スナップショットを返す（購読自体は onWatch 側で確立）
     return container.read(provider);
   }
 
@@ -176,7 +209,8 @@ class _WidgetRefImpl implements WidgetRef {
   Future<T> refreshValue<T>(
     AsyncProvider<T> provider, {
     bool keepPrevious = true,
-  }) => container.refreshValue(provider, keepPrevious: keepPrevious);
+  }) =>
+      container.refreshValue(provider, keepPrevious: keepPrevious);
 }
 
 /// ------------------------------------------------------------------

@@ -83,7 +83,7 @@ final liveUser = AsyncProvider<User>((ref) {
 
 // サブクラス + ミューテーション
 class UserProvider extends AsyncProvider<User?> {
-  UserProvider(): super.subclass();
+  UserProvider(): super.subclass(args: const ());
 
   @override
   FutureOr<User?> buildAsync(Ref ref) async {
@@ -109,12 +109,9 @@ final userProvider = UserProvider();
 
 // family → コンストラクタ + args
 class ProductProvider extends AsyncProvider<List<String>> {
-  ProductProvider({this.search = ''}): super.subclass();
+  ProductProvider({this.search = ''}): super.subclass(args: (search,));
 
   final String search;
-
-  @override
-  Object? get args => [search];
 
   static final fallback = Scope<ProductProvider>.required('ProductProvider.fallback');
 
