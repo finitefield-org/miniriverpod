@@ -253,7 +253,7 @@ void main() {
       expect(c.read(counter), 3);
 
       // 観測順は 1 → 2 → 3（listen直後の初期値0を除く）
-      final valueUpdates = seen.length >= 1 ? seen.sublist(1) : seen;
+      final valueUpdates = seen.isNotEmpty ? seen.sublist(1) : seen;
       expect(valueUpdates, [1, 2, 3]);
 
       // すべてのイベント配送が終わるのを待つ（マイクロタスク一巡）

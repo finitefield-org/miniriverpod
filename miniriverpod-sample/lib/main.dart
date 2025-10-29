@@ -86,7 +86,7 @@ class UserProvider extends AsyncProvider<User?> {
   UserProvider(): super.args(null);
 
   @override
-  FutureOr<User?> buildAsync(Ref ref) async {
+  FutureOr<User?> build(Ref ref) async {
     final api = ref.watch(userApiProvider);
     return api.me();
   }
@@ -116,7 +116,7 @@ class ProductProvider extends AsyncProvider<List<String>> {
   static final fallback = Scope<ProductProvider>.required('ProductProvider.fallback');
 
   @override
-  FutureOr<List<String>> buildAsync(Ref ref) async {
+  FutureOr<List<String>> build(Ref ref) async {
     final api = ref.watch(productsApiProvider);
     return api.search(search);
   }

@@ -150,7 +150,7 @@ class Provider<T> extends ProviderBase<T> {
 
   MutationToken<R> mutation<R>([Symbol? symbol]) => MutationToken<R>(
     owner: this,
-    symbol: symbol ?? Symbol('${runtimeType}#${R.runtimeType}'),
+    symbol: symbol ?? Symbol('$runtimeType#${R.runtimeType}'),
   );
 
   Call<R> mutate<R>(
@@ -198,7 +198,7 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
   @override
   Duration get autoDisposeDelay => _autoDisposeDelay;
 
-  FutureOr<T> buildAsync(Ref ref) {
+  FutureOr<T> build(Ref ref) {
     final b = _builder;
     if (b == null) {
       throw UnimplementedError(
@@ -245,7 +245,7 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
 
   MutationToken<R> mutation<R>([Symbol? symbol]) => MutationToken<R>(
     owner: this,
-    symbol: symbol ?? Symbol('${runtimeType}#${R.runtimeType}'),
+    symbol: symbol ?? Symbol('$runtimeType#${R.runtimeType}'),
   );
 
   Call<R> mutate<R>(
@@ -620,7 +620,7 @@ class ProviderContainer {
       }
 
       final ref = Ref._(this, provider.key);
-      final res = ap.buildAsync(ref);
+      final res = ap.build(ref);
 
       if (res is Future) {
         res.then(
@@ -659,7 +659,7 @@ class ProviderContainer {
     }
 
     final ref = Ref._(this, provider.key);
-    final res = provider.buildAsync(ref);
+    final res = provider.build(ref);
     if (res is Future<T>) {
       return res.then(
         (value) {
@@ -870,7 +870,9 @@ class ProviderContainer {
       _nodes[provider.key] = node as _Node<dynamic>;
       final pend = _pendingDisposers.remove(provider.key);
       if (pend != null) {
-        for (final cb in pend) node.addDispose(cb);
+        for (final cb in pend) {
+          node.addDispose(cb);
+        }
       }
       return node;
     }
@@ -890,12 +892,14 @@ class ProviderContainer {
       _nodes[provider.key] = node as _Node<dynamic>;
       final pend = _pendingDisposers.remove(provider.key);
       if (pend != null) {
-        for (final cb in pend) node.addDispose(cb);
+        for (final cb in pend) {
+          node.addDispose(cb);
+        }
       }
 
       // buildAsyncを実行
       final ref = Ref._(this, provider.key);
-      final res = ap.buildAsync(ref);
+      final res = ap.build(ref);
       if (res is Future) {
         res.then(
           (value) => node.state = (ap.makeData(value) as S),
@@ -933,7 +937,9 @@ class ProviderContainer {
       // pending は通常発生しないが、あれば移送
       final pend2 = _pendingDisposers.remove(provider.key);
       if (pend2 != null) {
-        for (final cb in pend2) node.addDispose(cb);
+        for (final cb in pend2) {
+          node.addDispose(cb);
+        }
       }
       return node;
     }
