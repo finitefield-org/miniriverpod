@@ -222,6 +222,39 @@ void main() {
     });
   });
 
+  group('Ref.listen helper', () {
+    test('fires initial value and auto-cancels when owner disposes', () async {
+      var targetVal = 0;
+      final target = Provider<int>((ref) => targetVal);
+      final events = <int>[];
+      final parent = Provider<int>((ref) {
+        ref.listen<int>(target, events.add);
+        return ref.watch(target);
+      }, autoDispose: true, autoDisposeDelay: Duration.zero);
+
+      final c = ProviderContainer();
+      final parentCancel = c.listen<int>(parent, (_) {});
+      await Future<void>.delayed(Duration.zero);
+      expect(events, [0]);
+
+      final updates = <int>[];
+      final updateCancel = c.listen<int>(target, updates.add);
+
+      parentCancel();
+      await Future<void>.delayed(Duration.zero);
+
+      targetVal = 1;
+      c.invalidate(target);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(updates, contains(1));
+      expect(events, [0]); // no extra event after parent disposed
+
+      updateCancel();
+      c.dispose();
+    });
+  });
+
   group('Concurrency', () {
     test('queue: executes sequentially in order', () async {
       final counter = Provider<int>((ref) => 0);

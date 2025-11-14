@@ -1062,6 +1062,15 @@ class Ref {
   // ---- read/watch系 ----
   S watch<S>(ProviderBase<S> provider) => container.read(provider);
 
+  /// Provider の変更をサブスクライブ（`Ref` のライフサイクルで自動キャンセル）
+  void listen<S>(
+    ProviderBase<S> provider,
+    void Function(S next) onData,
+  ) {
+    final cancel = container.listen<S>(provider, onData);
+    onDispose(cancel);
+  }
+
   // ---- state書き換え（ownerのstateのみ） ----
   set state(Object value) {
     // restart等でキャンセル済みなら反映しない

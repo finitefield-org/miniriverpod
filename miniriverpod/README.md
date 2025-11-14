@@ -577,7 +577,7 @@ class App extends ConsumerWidget {
 * `Provider<T>((ref) => T, {autoDispose, autoDisposeDelay})`
 * `AsyncProvider<T>((ref) async => T, {autoDispose, autoDisposeDelay})`
 * `Provider.args(args)` / `AsyncProvider.args(args)`（サブクラス用）
-* `ref.watch(provider)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
+* `ref.watch(provider)` / `ref.listen(provider, listener)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
 * `ref.invalidate(provider, {keepPrevious})` / `ref.refresh(provider)` / `ref.refreshValue(asyncProvider, {keepPrevious})`
 * `ref.onDispose(cb)` / `ref.keepAlive()` / `ref.emit(stream)`（AsyncProvider 内）
 * `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError`（`valueOrNull` あり）
