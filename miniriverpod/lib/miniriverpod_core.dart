@@ -362,7 +362,7 @@ class _FutureProvider<T> extends Provider<Future<T>> {
   final AsyncProvider<T> _origin;
 
   @override
-  Future<T> build(Ref ref) async {
+  Future<T> build(Ref ref) {
     final av = ref.watch(_origin);
     if (av case AsyncData<T>(:final value, :final isRefreshing)
         when !isRefreshing) {
@@ -370,6 +370,8 @@ class _FutureProvider<T> extends Provider<Future<T>> {
     }
 
     final comp = Completer<T>();
+    // Prevent unhandled errors when this future is stored without listeners.
+    unawaited(comp.future.then((_) {}, onError: (_, __) {}));
     final cancel = ref.container.listen<AsyncValue<T>>(_origin, (_, next) {
       switch (next) {
         case AsyncData<T>(:final value, :final isRefreshing)
@@ -384,7 +386,9 @@ class _FutureProvider<T> extends Provider<Future<T>> {
     if (av case AsyncError<T>(:final error, :final stack)) {
       if (!comp.isCompleted) comp.completeError(error, stack);
     }
-    comp.future.whenComplete(cancel.close);
+    unawaited(
+      comp.future.whenComplete(cancel.close).then((_) {}, onError: (_, __) {}),
+    );
     return comp.future;
   }
 }
@@ -938,22 +942,27 @@ class ProviderContainer {
 
       final deps = <ProviderKey>{};
       final ref = Ref._(this, provider.key, depsCollector: deps);
-      final res = ap.build(ref);
+      try {
+        final res = ap.build(ref);
 
-      if (res is Future) {
-        res.then(
-          (value) {
-            if (asyncNode._controller.isClosed) return;
-            asyncNode.state = ap.makeData(value);
-          },
-          onError: (e, st) {
-            if (asyncNode._controller.isClosed) return;
-            asyncNode.state = ap.makeError(e, st, prev);
-          },
-        ).whenComplete(() => _setDependencies(provider.key, deps));
-      } else {
+        if (res is Future) {
+          res.then(
+            (value) {
+              if (asyncNode._controller.isClosed) return;
+              asyncNode.state = ap.makeData(value);
+            },
+            onError: (e, st) {
+              if (asyncNode._controller.isClosed) return;
+              asyncNode.state = ap.makeError(e, st, prev);
+            },
+          ).whenComplete(() => _setDependencies(provider.key, deps));
+        } else {
+          _setDependencies(provider.key, deps);
+          asyncNode.state = ap.makeData(res);
+        }
+      } catch (e, st) {
         _setDependencies(provider.key, deps);
-        asyncNode.state = ap.makeData(res);
+        asyncNode.state = ap.makeError(e, st, prev);
       }
       return;
     }
@@ -987,24 +996,30 @@ class ProviderContainer {
 
     final deps = <ProviderKey>{};
     final ref = Ref._(this, provider.key, depsCollector: deps);
-    final res = (actualProvider as AsyncProvider<T>).build(ref);
-    if (res is Future<T>) {
-      return res.then(
-        (value) {
-          node.state = AsyncData<T>(value);
-          _setDependencies(provider.key, deps);
-          return value;
-        },
-        onError: (e, st) {
-          node.state = AsyncError<T>(e, st, previous: prev as T?);
-          _setDependencies(provider.key, deps);
-          return Future<T>.error(e, st);
-        },
-      );
-    } else {
-      node.state = AsyncData<T>(res);
+    try {
+      final res = (actualProvider as AsyncProvider<T>).build(ref);
+      if (res is Future<T>) {
+        return res.then(
+          (value) {
+            node.state = AsyncData<T>(value);
+            _setDependencies(provider.key, deps);
+            return value;
+          },
+          onError: (e, st) {
+            node.state = AsyncError<T>(e, st, previous: prev as T?);
+            _setDependencies(provider.key, deps);
+            return Future<T>.error(e, st);
+          },
+        );
+      } else {
+        node.state = AsyncData<T>(res);
+        _setDependencies(provider.key, deps);
+        return Future<T>.value(res);
+      }
+    } catch (e, st) {
+      node.state = AsyncError<T>(e, st, previous: prev as T?);
       _setDependencies(provider.key, deps);
-      return Future<T>.value(res);
+      return Future<T>.error(e, st);
     }
   }
 
@@ -1267,21 +1282,26 @@ class ProviderContainer {
       // buildAsyncを実行
       final deps = <ProviderKey>{};
       final ref = Ref._(this, key, depsCollector: deps);
-      final res = ap.build(ref);
-      if (res is Future) {
-        res.then(
-          (value) {
-            if (node._controller.isClosed) return;
-            node.state = ap.makeData(value);
-          },
-          onError: (e, st) {
-            if (node._controller.isClosed) return;
-            node.state = ap.makeError(e, st);
-          },
-        ).whenComplete(() => _setDependencies(key, deps));
-      } else {
+      try {
+        final res = ap.build(ref);
+        if (res is Future) {
+          res.then(
+            (value) {
+              if (node._controller.isClosed) return;
+              node.state = ap.makeData(value);
+            },
+            onError: (e, st) {
+              if (node._controller.isClosed) return;
+              node.state = ap.makeError(e, st);
+            },
+          ).whenComplete(() => _setDependencies(key, deps));
+        } else {
+          _setDependencies(key, deps);
+          node.state = ap.makeData(res);
+        }
+      } catch (e, st) {
         _setDependencies(key, deps);
-        node.state = ap.makeData(res);
+        node.state = ap.makeError(e, st);
       }
       return node;
     }

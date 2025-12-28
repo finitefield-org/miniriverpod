@@ -142,6 +142,21 @@ void main() {
 
       c.dispose();
     });
+
+    test('listen with fireImmediately reports initial value', () {
+      final p = Provider<int>((_) => 10);
+      final c = ProviderContainer();
+      final events = <String>[];
+
+      final sub = c.listen<int>(p, (prev, next) {
+        events.add('$prev->$next');
+      }, fireImmediately: true);
+
+      expect(events, ['null->10']);
+
+      sub.close();
+      c.dispose();
+    });
   });
 
   group('Dependencies', () {
@@ -186,6 +201,25 @@ void main() {
       final s1 = c.read(p);
       expect(s1, isA<AsyncData<int>>());
       expect((s1 as AsyncData<int>).value, 42);
+
+      c.dispose();
+    });
+
+    test('future error sets AsyncError and future completes with error', () async {
+      final p = AsyncProvider<int>(
+        (_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          throw StateError('boom');
+        },
+      );
+
+      final c = ProviderContainer();
+      expect(c.read(p), isA<AsyncLoading<int>>());
+
+      await expectLater(c.read(p.future), throwsA(isA<StateError>()));
+      final s = c.read(p);
+      expect(s, isA<AsyncError<int>>());
+      expect((s as AsyncError<int>).error, isA<StateError>());
 
       c.dispose();
     });
@@ -312,6 +346,31 @@ void main() {
       cancel.close();
       c.dispose();
     });
+
+    test('emit error keeps previous data', () async {
+      final ctrl = StreamController<int>();
+      final p = AsyncProvider<int>(
+        (ref) {
+          ref.emit(ctrl.stream);
+          return 0;
+        },
+      );
+      final c = ProviderContainer();
+
+      expect((c.read(p) as AsyncData<int>).value, 0);
+      ctrl.add(2);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect((c.read(p) as AsyncData<int>).value, 2);
+
+      ctrl.addError(ArgumentError('bad'));
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      final s = c.read(p);
+      expect(s, isA<AsyncError<int>>());
+      expect((s as AsyncError<int>).previous, 2);
+
+      await ctrl.close();
+      c.dispose();
+    });
   });
 
   group('onDispose buffering during build', () {
@@ -366,6 +425,13 @@ void main() {
         overrides: [token.overrideWithValue('hello')],
       );
       expect(c.getScope(token), 'hello');
+      c.dispose();
+    });
+
+    test('getScope throws when missing', () {
+      final token = Scope<String>.required('missing');
+      final c = ProviderContainer();
+      expect(() => c.getScope(token), throwsA(isA<StateError>()));
       c.dispose();
     });
   });
