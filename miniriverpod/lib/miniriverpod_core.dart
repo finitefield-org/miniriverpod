@@ -958,6 +958,7 @@ class ProviderContainer {
             onError: (e, st) {
               if (asyncNode._controller.isClosed) return;
               asyncNode.state = ap.makeError(e, st, prev);
+              _notifyDidFail(actualProvider, e, st);
             },
           ).whenComplete(() => _setDependencies(provider.key, deps));
         } else {
@@ -967,6 +968,7 @@ class ProviderContainer {
       } catch (e, st) {
         _setDependencies(provider.key, deps);
         asyncNode.state = ap.makeError(e, st, prev);
+        _notifyDidFail(actualProvider, e, st);
       }
       return;
     }
@@ -1013,6 +1015,7 @@ class ProviderContainer {
           },
           onError: (e, st) {
             node.state = AsyncError<T>(e, st, previous: prev as T?);
+            _notifyDidFail(actualProvider, e, st);
             _setDependencies(provider.key, deps);
             return Future<T>.error(e, st);
           },
@@ -1024,6 +1027,7 @@ class ProviderContainer {
       }
     } catch (e, st) {
       node.state = AsyncError<T>(e, st, previous: prev as T?);
+      _notifyDidFail(actualProvider, e, st);
       _setDependencies(provider.key, deps);
       return Future<T>.error(e, st);
     }
@@ -1308,6 +1312,7 @@ class ProviderContainer {
             onError: (e, st) {
               if (node._controller.isClosed) return;
               node.state = ap.makeError(e, st);
+              _notifyDidFail(actualProvider, e, st);
             },
           ).whenComplete(() => _setDependencies(key, deps));
         } else {
@@ -1317,6 +1322,7 @@ class ProviderContainer {
       } catch (e, st) {
         _setDependencies(key, deps);
         node.state = ap.makeError(e, st);
+        _notifyDidFail(actualProvider, e, st);
       }
       return node;
     }
@@ -1384,6 +1390,9 @@ class ProviderContainer {
       () => StreamController.broadcast(),
     );
     ctrl.add(state);
+    if (state is ErrorMutationState<T>) {
+      _notifyDidFail(token, state.error, state.stack);
+    }
   }
 
   String _mutationKey(MutationToken token) =>
@@ -1513,6 +1522,18 @@ class ProviderContainer {
     final context = ProviderObserverContext(provider);
     for (final observer in _observers) {
       observer.didDisposeProvider(context);
+    }
+  }
+
+  void _notifyDidFail(
+    ProviderBase<dynamic> provider,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    if (_observers.isEmpty) return;
+    final context = ProviderObserverContext(provider);
+    for (final observer in _observers) {
+      observer.providerDidFail(context, error, stackTrace);
     }
   }
 
@@ -1684,6 +1705,7 @@ class Ref {
               : null;
           final dyn = (prov as AsyncProvider<dynamic>).makeError(e, st, prev);
           (node as _AsyncNode<dynamic>).state = dyn;
+          container._notifyDidFail(prov, e, st);
         },
         cancelOnError: false,
       );

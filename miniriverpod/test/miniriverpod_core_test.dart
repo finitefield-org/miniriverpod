@@ -783,6 +783,43 @@ void main() {
 
       c.dispose();
     });
+
+    test('providerDidFail reports AsyncProvider errors', () async {
+      final observer = _RecordingObserver();
+      final p = AsyncProvider<int>((_) async {
+        throw StateError('boom');
+      });
+      final c = ProviderContainer(observers: [observer]);
+
+      await expectLater(c.read(p.future), throwsA(isA<StateError>()));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.fails.length, 1);
+      expect(identical(observer.fails.single.provider, p), isTrue);
+      expect(observer.fails.single.error, isA<StateError>());
+
+      c.dispose();
+    });
+
+    test('providerDidFail reports mutation errors', () async {
+      final observer = _RecordingObserver();
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#fail);
+      final c = ProviderContainer(observers: [observer]);
+
+      Call<int> fail() => p.mutate(token, (_) async {
+        throw StateError('bad');
+      });
+
+      await expectLater(c.invoke(fail()), throwsA(isA<StateError>()));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.fails.length, 1);
+      expect(identical(observer.fails.single.provider, token), isTrue);
+      expect(observer.fails.single.error, isA<StateError>());
+
+      c.dispose();
+    });
   });
 
   group('ProviderContainer lifecycle', () {
@@ -1081,6 +1118,7 @@ final class _RecordingObserver extends ProviderObserver {
   final List<Object?> adds = [];
   final List<String> updates = [];
   int disposeCount = 0;
+  final List<_FailRecord> fails = [];
 
   @override
   void didAddProvider(ProviderObserverContext context, Object? value) {
@@ -1100,4 +1138,20 @@ final class _RecordingObserver extends ProviderObserver {
   void didDisposeProvider(ProviderObserverContext context) {
     disposeCount++;
   }
+
+  @override
+  void providerDidFail(
+    ProviderObserverContext context,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    fails.add(_FailRecord(context.provider, error, stackTrace));
+  }
+}
+
+final class _FailRecord {
+  _FailRecord(this.provider, this.error, this.stackTrace);
+  final ProviderBase<dynamic> provider;
+  final Object error;
+  final StackTrace stackTrace;
 }
