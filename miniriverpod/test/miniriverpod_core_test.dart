@@ -629,6 +629,18 @@ void main() {
       expect(() => c.getScope(token), throwsA(isA<StateError>()));
       c.dispose();
     });
+
+    test('override order uses last value', () {
+      final token = Scope<String>.required('order');
+      final c = ProviderContainer(
+        overrides: [
+          token.overrideWithValue('first'),
+          token.overrideWithValue('second'),
+        ],
+      );
+      expect(c.getScope(token), 'second');
+      c.dispose();
+    });
   });
 
   group('ProviderObserver', () {
