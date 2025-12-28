@@ -362,7 +362,9 @@ class _FutureProvider<T> extends Provider<Future<T>> {
   @override
   Future<T> build(Ref ref) async {
     final av = ref.watch(_origin);
-    if (av case AsyncData<T>(:final value)) return value;
+    if (av case AsyncData<T>(:final value)) {
+      return Future<T>.value(value);
+    }
 
     final comp = Completer<T>();
     final cancel = ref.container.listen<AsyncValue<T>>(_origin, (_, next) {
