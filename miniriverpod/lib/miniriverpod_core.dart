@@ -842,6 +842,7 @@ class ProviderContainer {
   final Map<Scope<dynamic>, dynamic> _scopes = {};
   final Map<ProviderKey, ProviderBase<dynamic>> _providerOverrides = {};
   late final List<ProviderObserver> _observers;
+  bool _isDisposed = false;
 
   // Mutationストア: (ownerKey|symbol) -> state/stream
   final Map<String, MutationState<dynamic>> _mutations = {};
@@ -853,6 +854,7 @@ class ProviderContainer {
 
   /// スナップショットを読み取る（Provider/AsyncProvider/MutationToken いずれでもOK）
   S read<S>(ProviderBase<S> provider) {
+    _checkNotDisposed();
     final _Node<dynamic> n = _ensureNode(provider);
     return n.state as S;
   }
@@ -863,6 +865,7 @@ class ProviderContainer {
     void Function(S? previous, S next) onData, {
     bool fireImmediately = false,
   }) {
+    _checkNotDisposed();
     final n = _ensureNode(provider);
     n.addWatcher(this);
     S? previous;
@@ -905,6 +908,7 @@ class ProviderContainer {
   /// ---- invalidate / refresh ----
 
   void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) {
+    _checkNotDisposed();
     final actualProvider = _providerOverrides[provider.key] ?? provider;
     _Node<dynamic>? node = _nodes[provider.key];
     if (node is _SyncNode && node._controller.isClosed) {
@@ -969,6 +973,7 @@ class ProviderContainer {
   }
 
   T refresh<T>(Provider<T> provider) {
+    _checkNotDisposed();
     final actualProvider = _providerOverrides[provider.key] ?? provider;
     final node = _ensureNode(provider) as _SyncNode<dynamic>;
     return _rebuildSync(actualProvider as Provider<dynamic>, node) as T;
@@ -978,6 +983,7 @@ class ProviderContainer {
     AsyncProvider<T> provider, {
     bool keepPrevious = true,
   }) {
+    _checkNotDisposed();
     final actualProvider = _providerOverrides[provider.key] ?? provider;
     final node =
         _ensureNode(provider) as _AsyncNode<dynamic>;
@@ -1026,6 +1032,7 @@ class ProviderContainer {
   /// ---- Mutation / Concurrency ----
 
   Future<R> invoke<R>(Call<R> call) async {
+    _checkNotDisposed();
     final tok = call.token;
     // token を持たない run() は従来通り
     if (tok == null) {
@@ -1182,6 +1189,8 @@ class ProviderContainer {
 
   /// コンテナ全体の破棄
   void dispose() {
+    if (_isDisposed) return;
+    _isDisposed = true;
     for (final key in _nodes.keys.toList()) {
       _disposeNode(key);
     }
@@ -1203,6 +1212,12 @@ class ProviderContainer {
     _providers.clear();
     _dependencies.clear();
     _dependents.clear();
+  }
+
+  void _checkNotDisposed() {
+    if (_isDisposed) {
+      throw StateError('ProviderContainer is disposed.');
+    }
   }
 
   // ------ internal: ノード確保/再構築/helpers ------

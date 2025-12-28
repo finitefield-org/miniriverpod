@@ -711,6 +711,21 @@ void main() {
     });
   });
 
+  group('ProviderContainer lifecycle', () {
+    test('dispose makes container unusable', () {
+      final p = Provider<int>((_) => 0);
+      final c = ProviderContainer();
+
+      expect(c.read(p), 0);
+      c.dispose();
+
+      expect(() => c.read(p), throwsA(isA<StateError>()));
+      expect(() => c.listen<int>(p, (_, __) {}), throwsA(isA<StateError>()));
+      expect(() => c.invalidate(p), throwsA(isA<StateError>()));
+      expect(() => c.refresh(p), throwsA(isA<StateError>()));
+    });
+  });
+
   group('Ref.listen helper', () {
     test('fires initial value and auto-cancels when owner disposes', () async {
       var targetVal = 0;
