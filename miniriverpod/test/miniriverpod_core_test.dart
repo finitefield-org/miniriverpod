@@ -678,6 +678,42 @@ void main() {
     });
   });
 
+  group('Ref.emit', () {
+    test('throws StateError outside AsyncProvider', () {
+      final p = Provider<int>((ref) {
+        ref.emit(Stream<int>.value(1));
+        return 0;
+      });
+      final c = ProviderContainer();
+
+      expect(() => c.read(p), throwsA(isA<StateError>()));
+
+      c.dispose();
+    });
+
+    test('throws CancelledMutation when emit after cancelled', () async {
+      final p = AsyncProvider<int>((_) => 0);
+      final token = p.mutation<void>(#emitCancel);
+
+      Call<void> emitAfter(Duration delay) => p.mutate(token, (ref) async {
+        await Future<void>.delayed(delay);
+        ref.emit(Stream<int>.value(1));
+      }, concurrency: Concurrency.restart);
+
+      final c = ProviderContainer();
+      c.read(p); // ensure node exists
+
+      final f1 = c.invoke(emitAfter(const Duration(milliseconds: 30)));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f2 = c.invoke(emitAfter(const Duration(milliseconds: 5)));
+
+      await expectLater(f1, throwsA(isA<CancelledMutation>()));
+      await f2;
+
+      c.dispose();
+    });
+  });
+
   group('onDispose buffering during build', () {
     test('sync Provider: onDispose registered before node is created', () {
       var disposed = 0;
