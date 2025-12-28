@@ -74,6 +74,29 @@ void main() {
         c.dispose();
       });
     });
+
+    test('notifier returns provider instance with correct type', () {
+      final p = _CounterProvider();
+      final c = ProviderContainer();
+
+      final _CounterProvider notifier = c.read(p.notifier);
+      expect(identical(notifier, p), isTrue);
+
+      c.dispose();
+    });
+
+    test('notifier returns overridden provider instance', () {
+      final p = _CounterProvider();
+      final override = _CounterProvider();
+      final c = ProviderContainer(
+        overrides: [p.overrideWith(override)],
+      );
+
+      final _CounterProvider notifier = c.read(p.notifier);
+      expect(identical(notifier, override), isTrue);
+
+      c.dispose();
+    });
   });
 
   group('AsyncProvider (future)', () {
@@ -437,4 +460,8 @@ void main() {
       c.dispose();
     });
   });
+}
+
+final class _CounterProvider extends Provider<int> {
+  _CounterProvider() : super((ref) => 0);
 }

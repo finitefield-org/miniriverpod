@@ -164,9 +164,8 @@ final class ProviderSubscription<T> {
   void close() => _cancel();
 }
 
-extension ProviderOverrideCompat<S> on ProviderBase<S> {
-  Provider<dynamic> get notifier =>
-      _NotifierProvider<S>(this, key);
+extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
+  Provider<P> get notifier => _NotifierProvider<P, S>(this, key);
 
   ProviderOverride<S> overrideWith(dynamic override) {
     if (override is ProviderBase<S>) {
@@ -248,24 +247,26 @@ extension ProviderOverrideCompat<S> on ProviderBase<S> {
     return overrideWith((_) => value);
   }
 
-  ProviderOverride<S> overrideWithBuild(
-    S Function(Ref ref, dynamic notifier) builder,
-  ) {
+  ProviderOverride<S> overrideWithBuild(S Function(Ref ref, P notifier) builder) {
     return overrideWith((ref) => builder(ref, this));
   }
 }
 
-final class _NotifierProvider<S> extends Provider<dynamic> {
+final class _NotifierProvider<P extends ProviderBase<S>, S> extends Provider<P> {
   _NotifierProvider(this._origin, this._originKey)
-    : super.args((_originKey.type, _originKey.argsHash));
+      : super.args((_originKey.type, _originKey.argsHash));
 
-  final ProviderBase<S> _origin;
+  final P _origin;
   final ProviderKey _originKey;
 
   @override
-  dynamic build(Ref ref) {
+  P build(Ref ref) {
     ref.container._ensureNode(_origin);
-    return ref.container._providers[_originKey] ?? _origin;
+    final provider = ref.container._providers[_originKey];
+    if (provider is P) {
+      return provider;
+    }
+    return _origin;
   }
 }
 
