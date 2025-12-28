@@ -262,6 +262,7 @@ class RenameButton extends ConsumerWidget {
 * `dropLatest`：**実行中は新規を即ドロップ**。呼び出し側に `DroppedMutation` を投げる
 
 > いずれも `ref.invoke(...)` 側で `try/catch` して握りつぶす・通知する等を選べます。
+> `ProviderContainer.dispose()` は実行中の mutation をキャンセルせず、**破棄後も Future は完了**します。
 
 ---
 

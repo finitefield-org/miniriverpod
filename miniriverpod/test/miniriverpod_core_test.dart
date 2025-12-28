@@ -75,6 +75,39 @@ void main() {
       });
     });
 
+    test('autoDispose: re-listen during delay cancels scheduled dispose', () {
+      fakeAsync((fa) {
+        var built = 0;
+        var disposed = 0;
+        final p = Provider<int>(
+          (ref) {
+            built++;
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 50),
+        );
+
+        final c = ProviderContainer();
+        final sub1 = c.listen<int>(p, (_, _) {});
+        sub1.close();
+
+        fa.elapse(const Duration(milliseconds: 30));
+        final sub2 = c.listen<int>(p, (_, _) {});
+
+        fa.elapse(const Duration(milliseconds: 30));
+        expect(disposed, 0);
+        expect(built, 1);
+
+        sub2.close();
+        fa.elapse(const Duration(milliseconds: 50));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
     test('autoDispose: keepAlive prevents disposal until link closes', () {
       fakeAsync((fa) {
         var disposed = 0;
@@ -97,6 +130,35 @@ void main() {
         expect(disposed, 0);
 
         link.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
+    test('autoDispose: listener keeps alive after keepAlive link closes', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        late KeepAliveLink link;
+        final p = Provider<int>(
+          (ref) {
+            link = ref.keepAlive();
+            ref.onDispose(() => disposed++);
+            return 1;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        final sub = c.listen<int>(p, (_, _) {});
+
+        link.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 0);
+
+        sub.close();
         fa.elapse(const Duration(milliseconds: 11));
         expect(disposed, 1);
 
@@ -735,6 +797,63 @@ void main() {
       expect(() => c.listen<int>(p, (_, __) {}), throwsA(isA<StateError>()));
       expect(() => c.invalidate(p), throwsA(isA<StateError>()));
       expect(() => c.refresh(p), throwsA(isA<StateError>()));
+    });
+
+    test('dispose cancels autoDispose timer without double dispose', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        final p = Provider<int>(
+          (ref) {
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 50),
+        );
+
+        final c = ProviderContainer();
+        final sub = c.listen<int>(p, (_, __) {});
+        sub.close();
+
+        c.dispose();
+        expect(disposed, 1);
+
+        fa.elapse(const Duration(milliseconds: 60));
+        expect(disposed, 1);
+      });
+    });
+
+    test('dispose cancels stream subscription but does not cancel mutation', () async {
+      var disposed = 0;
+      var streamCancelled = 0;
+      final ctrl = StreamController<int>(onCancel: () => streamCancelled++);
+      final p = AsyncProvider<int>(
+        (ref) {
+          ref.onDispose(() {
+            disposed++;
+            unawaited(ctrl.close());
+          });
+          ref.emit(ctrl.stream);
+          return 0;
+        },
+      );
+      final owner = Provider<int>((_) => 0);
+      final token = owner.mutation<int>(#disposeMutation);
+      final completer = Completer<int>();
+
+      Call<int> pending() => owner.mutate(token, (_) async => completer.future);
+
+      final c = ProviderContainer();
+      c.listen<AsyncValue<int>>(p, (_, __) {});
+      await Future<void>.delayed(Duration.zero);
+
+      final f = c.invoke(pending());
+      c.dispose();
+
+      completer.complete(1);
+      await expectLater(f, completion(1));
+      expect(disposed, 1);
+      expect(streamCancelled, 1);
     });
   });
 
