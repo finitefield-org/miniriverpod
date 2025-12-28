@@ -487,8 +487,9 @@ void main() {
 }
 ```
 
-* `ProviderContainer.listen(p, onData)` は **現在値を即時通知**したあと、ストリーム更新を受けます。
-  連続イベントをテストする場合は `await pump`/`Future.microtask` などで**非同期待ち**を入れてください。
+* `ProviderContainer.listen(p, onData)` は **初期値を通知しません**。更新イベントのみ受けます。
+  初期値が必要な場合は `fireImmediately: true` を指定し、連続イベントをテストする場合は
+  `await pump`/`Future.microtask` などで**非同期待ち**を入れてください。
 
 #### family 相当の override
 
