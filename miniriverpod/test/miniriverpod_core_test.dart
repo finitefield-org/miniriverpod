@@ -605,7 +605,7 @@ void main() {
         );
 
         final c = ProviderContainer(observers: [observer]);
-        final sub = c.listen<int>(p, (_, __) {});
+        final sub = c.listen<int>(p, (_, _) {});
 
         expect(observer.adds, [1]);
         expect(observer.updates, isEmpty);
@@ -634,6 +634,27 @@ void main() {
 
       c.dispose();
       expect(observer.disposeCount, 2);
+    });
+
+    test('invalidate dependency triggers dependent update notification', () async {
+      final observer = _RecordingObserver();
+      var base = 0;
+      final a = Provider<int>((_) => base);
+      final b = Provider<int>((ref) => ref.watch(a) + 1);
+      final c = ProviderContainer(observers: [observer]);
+
+      expect(c.read(b), 1);
+      expect(observer.adds, [0, 1]);
+      expect(observer.updates, isEmpty);
+
+      final sub = c.listen<int>(b, (_, _) {});
+      base = 41;
+      c.invalidate(a);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.updates, ['1->42']);
+      sub.close();
+      c.dispose();
     });
   });
 

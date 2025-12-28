@@ -371,7 +371,7 @@ class _FutureProvider<T> extends Provider<Future<T>> {
 
     final comp = Completer<T>();
     // Prevent unhandled errors when this future is stored without listeners.
-    unawaited(comp.future.then((_) {}, onError: (_, __) {}));
+    unawaited(comp.future.then((_) {}, onError: (_, _) {}));
     final cancel = ref.container.listen<AsyncValue<T>>(_origin, (_, next) {
       switch (next) {
         case AsyncData<T>(:final value, :final isRefreshing)
@@ -387,7 +387,7 @@ class _FutureProvider<T> extends Provider<Future<T>> {
       if (!comp.isCompleted) comp.completeError(error, stack);
     }
     unawaited(
-      comp.future.whenComplete(cancel.close).then((_) {}, onError: (_, __) {}),
+      comp.future.whenComplete(cancel.close).then((_) {}, onError: (_, _) {}),
     );
     return comp.future;
   }
