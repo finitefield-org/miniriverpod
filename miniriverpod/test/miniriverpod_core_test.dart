@@ -1191,6 +1191,80 @@ void main() {
       sub.close();
       c.dispose();
     });
+
+    test('dropLatest does not emit error state for dropped call', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#dropState);
+      final c = ProviderContainer();
+
+      final states = <MutationState<int>>[];
+      final sub = c.listen<MutationState<int>>(token, (_, next) {
+        states.add(next);
+      });
+
+      final completer = Completer<int>();
+      Call<int> slow() => p.mutate(token, (_) async {
+        return completer.future;
+      }, concurrency: Concurrency.dropLatest);
+
+      Call<int> fast() => p.mutate(token, (_) async {
+        return 1;
+      }, concurrency: Concurrency.dropLatest);
+
+      final f1 = c.invoke(slow());
+      await Future<void>.delayed(Duration.zero);
+
+      await expectLater(c.invoke(fast()), throwsA(isA<DroppedMutation>()));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(c.read(token), isA<PendingMutationState<int>>());
+      expect(states.any((s) => s is ErrorMutationState<int>), isFalse);
+
+      completer.complete(1);
+      expect(await f1, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(token), isA<SuccessMutationState<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('restart cancelled run does not update state', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#restartCancel);
+      final c = ProviderContainer();
+
+      final states = <MutationState<int>>[];
+      final sub = c.listen<MutationState<int>>(token, (_, next) {
+        states.add(next);
+      });
+
+      Call<int> slow() => p.mutate(token, (ref) async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        return 1;
+      }, concurrency: Concurrency.restart);
+
+      Call<int> fast() => p.mutate(token, (ref) async {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        return 2;
+      }, concurrency: Concurrency.restart);
+
+      final f1 = c.invoke(slow());
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f2 = c.invoke(fast());
+
+      await expectLater(f1, throwsA(isA<CancelledMutation>()));
+      expect(await f2, 2);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(states.any((s) => s is ErrorMutationState<int>), isFalse);
+      final current = c.read(token);
+      expect(current, isA<SuccessMutationState<int>>());
+      expect((current as SuccessMutationState<int>).value, 2);
+
+      sub.close();
+      c.dispose();
+    });
   });
 }
 
