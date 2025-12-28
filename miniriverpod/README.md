@@ -314,6 +314,40 @@ ref.watch(jeansProducts);
 await ref.invoke(jeansProducts.addAllToCart());
 ```
 
+### family 相当の override（テスト/DI）
+
+`ProviderFamily` がなくても、**「引数 → Provider インスタンス」**の関数を用意すれば、
+`overrideWith / overrideWithValue` は **通常の Provider と同じ**感覚で使えます。
+
+```dart
+class ProductById extends Provider<Product> {
+  ProductById(this.id) : super.args((id,));
+  final String id;
+
+  @override
+  Product build(Ref ref) {
+    final repo = ref.watch(productRepoProvider);
+    return repo.fetch(id);
+  }
+}
+
+// family 風のファクトリ
+Provider<Product> productByIdProvider(String id) => ProductById(id);
+
+// ProviderScope / ProviderContainer で override
+final container = ProviderContainer(
+  overrides: [
+    productByIdProvider('a')
+        .overrideWithValue(const Product(id: 'a', name: 'stub')),
+  ],
+);
+
+expect(container.read(productByIdProvider('a')).name, 'stub');
+```
+
+> Riverpod の `overrideWith((arg) => ...)` のように **「全 arg を一括で差し替える」**
+> 機能はありません。必要な引数の分だけ Provider インスタンスを作って override してください。
+
 ---
 
 ## Scope（DI/fallback）
@@ -455,6 +489,35 @@ void main() {
 
 * `ProviderContainer.listen(p, onData)` は **現在値を即時通知**したあと、ストリーム更新を受けます。
   連続イベントをテストする場合は `await pump`/`Future.microtask` などで**非同期待ち**を入れてください。
+
+#### family 相当の override
+
+```dart
+class ProductById extends Provider<Product> {
+  ProductById(this.id) : super.args((id,));
+  final String id;
+
+  @override
+  Product build(Ref ref) {
+    final repo = ref.watch(productRepoProvider);
+    return repo.fetch(id);
+  }
+}
+
+Provider<Product> productByIdProvider(String id) => ProductById(id);
+
+test('override per arg', () {
+  final c = ProviderContainer(
+    overrides: [
+      productByIdProvider('a')
+          .overrideWithValue(const Product(id: 'a', name: 'stub')),
+    ],
+  );
+
+  expect(c.read(productByIdProvider('a')).name, 'stub');
+  c.dispose();
+});
+```
 
 ### Flutter ウィジェット
 
