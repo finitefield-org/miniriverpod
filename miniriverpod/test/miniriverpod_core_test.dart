@@ -930,6 +930,97 @@ void main() {
     });
   });
 
+  group('family args (node identity & overrides)', () {
+    test('same args share the same Provider node', () {
+      _FamilyProvider.builds.clear();
+      final p1 = _FamilyProvider(1);
+      final p2 = _FamilyProvider(1);
+      final c = ProviderContainer();
+
+      expect(c.read(p1), 1);
+      expect(_FamilyProvider.builds[1], 1);
+
+      expect(c.read(p2), 1);
+      expect(_FamilyProvider.builds[1], 1);
+
+      c.dispose();
+    });
+
+    test('different args keep Provider nodes isolated', () {
+      _FamilyProvider.builds.clear();
+      final p1 = _FamilyProvider(1);
+      final p2 = _FamilyProvider(2);
+      final c = ProviderContainer();
+
+      expect(c.read(p1), 1);
+      expect(c.read(p2), 2);
+      expect(_FamilyProvider.builds[1], 1);
+      expect(_FamilyProvider.builds[2], 1);
+
+      c.invalidate(p1);
+      expect(_FamilyProvider.builds[1], 2);
+      expect(_FamilyProvider.builds[2], 1);
+
+      c.dispose();
+    });
+
+    test('override applies to same-args Provider instances only', () {
+      _FamilyProvider.builds.clear();
+      final p1 = _FamilyProvider(1);
+      final p1b = _FamilyProvider(1);
+      final p2 = _FamilyProvider(2);
+      final c = ProviderContainer(
+        overrides: [p1.overrideWithValue(10)],
+      );
+
+      expect(c.read(p1), 10);
+      expect(c.read(p1b), 10);
+      expect(c.read(p2), 2);
+      expect(_FamilyProvider.builds[1], isNull);
+      expect(_FamilyProvider.builds[2], 1);
+
+      c.dispose();
+    });
+
+    test('same args share the same AsyncProvider node', () async {
+      _AsyncFamilyProvider.builds.clear();
+      final p1 = _AsyncFamilyProvider(1);
+      final p2 = _AsyncFamilyProvider(1);
+      final c = ProviderContainer();
+
+      expect((c.read(p1) as AsyncData<int>).value, 1);
+      expect(_AsyncFamilyProvider.builds[1], 1);
+
+      expect((c.read(p2) as AsyncData<int>).value, 1);
+      expect(_AsyncFamilyProvider.builds[1], 1);
+
+      c.dispose();
+    });
+
+    test('override applies to same-args AsyncProvider instances only', () {
+      _AsyncFamilyProvider.builds.clear();
+      final p1 = _AsyncFamilyProvider(1);
+      final p1b = _AsyncFamilyProvider(1);
+      final p2 = _AsyncFamilyProvider(2);
+      final c = ProviderContainer(
+        overrides: [
+          ProviderOverride<AsyncValue<int>>(
+            p1,
+            Provider<AsyncValue<int>>((_) => const AsyncData<int>(10)),
+          ),
+        ],
+      );
+
+      expect((c.read(p1) as AsyncData<int>).value, 10);
+      expect((c.read(p1b) as AsyncData<int>).value, 10);
+      expect((c.read(p2) as AsyncData<int>).value, 2);
+      expect(_AsyncFamilyProvider.builds[1], isNull);
+      expect(_AsyncFamilyProvider.builds[2], 1);
+
+      c.dispose();
+    });
+  });
+
   group('ProviderObserver', () {
     test('reports add/update/dispose for autoDispose provider', () {
       fakeAsync((fa) {
@@ -1448,6 +1539,32 @@ final class _ArgsProvider extends Provider<int> {
 
   @override
   int build(Ref ref) => 0;
+}
+
+final class _FamilyProvider extends Provider<int> {
+  _FamilyProvider(this.id) : super.args((id,));
+
+  final int id;
+  static final Map<int, int> builds = {};
+
+  @override
+  int build(Ref ref) {
+    builds[id] = (builds[id] ?? 0) + 1;
+    return id;
+  }
+}
+
+final class _AsyncFamilyProvider extends AsyncProvider<int> {
+  _AsyncFamilyProvider(this.id) : super.args((id,));
+
+  final int id;
+  static final Map<int, int> builds = {};
+
+  @override
+  FutureOr<int> build(Ref ref) {
+    builds[id] = (builds[id] ?? 0) + 1;
+    return id;
+  }
 }
 
 final class _RecordingObserver extends ProviderObserver {
