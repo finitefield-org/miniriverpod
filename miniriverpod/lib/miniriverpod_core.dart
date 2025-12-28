@@ -829,8 +829,8 @@ class ProviderContainer {
 
   /// スナップショットを読み取る（Provider/AsyncProvider/MutationToken いずれでもOK）
   S read<S>(ProviderBase<S> provider) {
-    final _Node<S> n = _ensureNode<S>(provider);
-    return n.state;
+    final _Node<dynamic> n = _ensureNode(provider);
+    return n.state as S;
   }
 
   /// 変更を購読（解除用Subscriptionを返す）
@@ -839,27 +839,28 @@ class ProviderContainer {
     void Function(S? previous, S next) onData, {
     bool fireImmediately = false,
   }) {
-    final n = _ensureNode<S>(provider);
+    final n = _ensureNode(provider);
     n.addWatcher(this);
     S? previous;
     var first = true;
-    void handleNext(S next) {
+    void handleNext(dynamic next) {
+      final typedNext = next as S;
       if (!fireImmediately && first) {
         first = false;
-        previous = next;
+        previous = typedNext;
         return;
       }
       final actualProvider = _providers[provider.key] ?? provider;
-      _notifyDidUpdate(actualProvider, previous, next);
-      onData(previous, next);
-      previous = next;
+      _notifyDidUpdate(actualProvider, previous, typedNext);
+      onData(previous, typedNext);
+      previous = typedNext;
       first = false;
     }
 
     late final StreamSubscription sub;
-    if (n is _SyncNode<S>) {
+    if (n is _SyncNode<dynamic>) {
       sub = n._controller.stream.listen(handleNext);
-    } else if (n is _AsyncNode<S>) {
+    } else if (n is _AsyncNode<dynamic>) {
       sub = n._controller.stream.listen(handleNext);
     } else {
       throw StateError('Unknown node type');
@@ -868,7 +869,7 @@ class ProviderContainer {
     if (fireImmediately) {
       handleNext(n.state);
     } else {
-      previous = n.state;
+      previous = n.state as S;
       first = false;
     }
     return ProviderSubscription<S>(() {
@@ -881,23 +882,23 @@ class ProviderContainer {
 
   void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) {
     final actualProvider = _providerOverrides[provider.key] ?? provider;
-    _Node<S>? node = _nodes[provider.key] as _Node<S>?;
-    if (node is _SyncNode<S> && node._controller.isClosed) {
+    _Node<dynamic>? node = _nodes[provider.key];
+    if (node is _SyncNode && node._controller.isClosed) {
       _nodes.remove(provider.key);
       node = null;
-    } else if (node is _AsyncNode<S> && node._controller.isClosed) {
+    } else if (node is _AsyncNode && node._controller.isClosed) {
       _nodes.remove(provider.key);
       node = null;
     }
-    node ??= _ensureNode<S>(provider);
+    node ??= _ensureNode(provider);
 
-    if (actualProvider is Provider<S>) {
-      _rebuildSync(actualProvider as Provider<S>, node as _SyncNode<S>);
+    if (actualProvider is Provider) {
+      _rebuildSync(actualProvider as Provider<dynamic>, node as _SyncNode<dynamic>);
       return;
     }
 
     if (actualProvider is AsyncProvider) {
-      final asyncNode = node as _AsyncNode<S>;
+      final asyncNode = node as _AsyncNode<dynamic>;
       final ap = actualProvider as AsyncProvider<dynamic>;
 
       final cur = asyncNode.state;
@@ -910,9 +911,9 @@ class ProviderContainer {
       _attachDependencyListener(provider.key, asyncNode);
 
       if (keepPrevious && prev != null) {
-        asyncNode.state = (ap.makeRefreshing(prev) as S);
+        asyncNode.state = ap.makeRefreshing(prev);
       } else {
-        asyncNode.state = (ap.makeLoading(prev) as S);
+        asyncNode.state = ap.makeLoading(prev);
       }
 
       final deps = <ProviderKey>{};
@@ -923,16 +924,16 @@ class ProviderContainer {
         res.then(
           (value) {
             if (asyncNode._controller.isClosed) return;
-            asyncNode.state = (ap.makeData(value) as S);
+            asyncNode.state = ap.makeData(value);
           },
           onError: (e, st) {
             if (asyncNode._controller.isClosed) return;
-            asyncNode.state = (ap.makeError(e, st, prev) as S);
+            asyncNode.state = ap.makeError(e, st, prev);
           },
         ).whenComplete(() => _setDependencies(provider.key, deps));
       } else {
         _setDependencies(provider.key, deps);
-        asyncNode.state = (ap.makeData(res) as S);
+        asyncNode.state = ap.makeData(res);
       }
       return;
     }
@@ -940,8 +941,8 @@ class ProviderContainer {
 
   T refresh<T>(Provider<T> provider) {
     final actualProvider = _providerOverrides[provider.key] ?? provider;
-    final node = _ensureNode(provider) as _SyncNode<T>;
-    return _rebuildSync(actualProvider as Provider<T>, node);
+    final node = _ensureNode(provider) as _SyncNode<dynamic>;
+    return _rebuildSync(actualProvider as Provider<dynamic>, node) as T;
   }
 
   Future<T> refreshValue<T>(
@@ -950,8 +951,8 @@ class ProviderContainer {
   }) {
     final actualProvider = _providerOverrides[provider.key] ?? provider;
     final node =
-        _ensureNode<AsyncValue<T>>(provider) as _AsyncNode<AsyncValue<T>>;
-    final prev = node.state.valueOrNull;
+        _ensureNode(provider) as _AsyncNode<dynamic>;
+    final prev = (node.state as AsyncValue<dynamic>).valueOrNull;
 
     node.runDisposers();
     _attachDependencyListener(provider.key, node);
@@ -959,9 +960,9 @@ class ProviderContainer {
     node._sub = null;
 
     if (keepPrevious && prev != null) {
-      node.state = AsyncData<T>(prev, isRefreshing: true);
+      node.state = AsyncData<T>(prev as T, isRefreshing: true);
     } else {
-      node.state = AsyncLoading<T>(previous: prev);
+      node.state = AsyncLoading<T>(previous: prev as T?);
     }
 
     final deps = <ProviderKey>{};
@@ -975,7 +976,7 @@ class ProviderContainer {
           return value;
         },
         onError: (e, st) {
-          node.state = AsyncError<T>(e, st, previous: prev);
+          node.state = AsyncError<T>(e, st, previous: prev as T?);
           _setDependencies(provider.key, deps);
           return Future<T>.error(e, st);
         },
@@ -1170,19 +1171,21 @@ class ProviderContainer {
 
   // ------ internal: ノード確保/再構築/helpers ------
 
-  _Node<S> _ensureNode<S>(ProviderBase<S> provider) {
+  _Node<dynamic> _ensureNode(ProviderBase<dynamic> provider) {
     final override = _providerOverrides[provider.key];
     final actualProvider = override ?? provider;
     final key = provider.key;
     final existing = _nodes[provider.key];
-    if (existing != null) return existing as _Node<S>;
+    if (existing != null) {
+      return existing;
+    }
 
     // --- Provider（同期） ---
     if (actualProvider is Provider) {
       final deps = <ProviderKey>{};
       final ref = Ref._(this, key, depsCollector: deps);
-      final value = (actualProvider as Provider<S>).build(ref);
-      final node = _SyncNode<S>(
+      final value = (actualProvider as Provider<dynamic>).build(ref);
+      final node = _SyncNode<dynamic>(
         key,
         value,
         autoDispose: actualProvider.autoDispose,
@@ -1191,7 +1194,7 @@ class ProviderContainer {
 
       // 登録 & pending onDispose を移送
       _providers[key] = actualProvider;
-      _nodes[provider.key] = node as _Node<dynamic>;
+      _nodes[provider.key] = node;
       final pend = _pendingDisposers.remove(provider.key);
       if (pend != null) {
         for (final cb in pend) {
@@ -1213,16 +1216,16 @@ class ProviderContainer {
     // --- AsyncProvider（非同期） ---
     if (actualProvider is AsyncProvider) {
       final ap = actualProvider as AsyncProvider<dynamic>;
-      final node = _AsyncNode<S>(
+      final node = _AsyncNode<dynamic>(
         key,
-        (ap.makeLoading(null) as S), // 初期値は型付き Loading
+        ap.makeLoading(null), // 初期値は型付き Loading
         autoDispose: actualProvider.autoDispose,
         autoDisposeDelay: actualProvider.autoDisposeDelay,
       );
 
       // 先に登録（buildAsync内から onDispose/emit を安全に呼べる）
       _providers[key] = actualProvider;
-      _nodes[provider.key] = node as _Node<dynamic>;
+      _nodes[provider.key] = node;
       final pend = _pendingDisposers.remove(provider.key);
       if (pend != null) {
         for (final cb in pend) {
@@ -1246,16 +1249,16 @@ class ProviderContainer {
         res.then(
           (value) {
             if (node._controller.isClosed) return;
-            node.state = (ap.makeData(value) as S);
+            node.state = ap.makeData(value);
           },
           onError: (e, st) {
             if (node._controller.isClosed) return;
-            node.state = (ap.makeError(e, st) as S);
+            node.state = ap.makeError(e, st);
           },
         ).whenComplete(() => _setDependencies(key, deps));
       } else {
         _setDependencies(key, deps);
-        node.state = (ap.makeData(res) as S);
+        node.state = ap.makeData(res);
       }
       return node;
     }
@@ -1263,14 +1266,13 @@ class ProviderContainer {
     // --- MutationToken（副作用トークン） ---
     if (provider is MutationToken) {
       final k = _mutationKey(provider as MutationToken);
-      // トークンに正しい T で初期値を作らせる（dynamic で呼んで実体は T）
       final init =
           (_mutations[k] as MutationState<dynamic>?) ??
           (provider as dynamic).initialState();
 
-      final node = _SyncNode<S>(
+      final node = _SyncNode<dynamic>(
         provider.key,
-        (init as S),
+        init,
         autoDispose: provider.autoDispose,
         autoDisposeDelay: provider.autoDisposeDelay,
       );
@@ -1278,11 +1280,11 @@ class ProviderContainer {
         k,
         () => StreamController<MutationState<dynamic>>.broadcast(),
       );
-      final sub = ctrl.stream.listen((s) => node.state = (s as S));
+      final sub = ctrl.stream.listen((s) => node.state = s);
       node.addDispose(sub.cancel);
 
       _providers[provider.key] = provider;
-      _nodes[provider.key] = node as _Node<dynamic>;
+      _nodes[provider.key] = node;
       _attachDependencyListener(provider.key, node);
       // pending は通常発生しないが、あれば移送
       final pend2 = _pendingDisposers.remove(provider.key);
@@ -1304,12 +1306,12 @@ class ProviderContainer {
     throw UnsupportedError('Unknown provider type: ${provider.runtimeType}');
   }
 
-  T _rebuildSync<T>(Provider<T> provider, _SyncNode<T> node) {
+  T _rebuildSync<T>(Provider<dynamic> provider, _SyncNode<T> node) {
     node.runDisposers();
     _attachDependencyListener(provider.key, node);
     final deps = <ProviderKey>{};
     final ref = Ref._(this, provider.key, depsCollector: deps);
-    final value = provider.build(ref);
+    final value = provider.build(ref) as T;
     node.state = value;
     _setDependencies(provider.key, deps);
     return value;

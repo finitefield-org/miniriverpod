@@ -97,6 +97,22 @@ void main() {
 
       c.dispose();
     });
+
+    test('overrideWithValue works with function-typed values', () {
+      final p = Provider<int Function()>((ref) => () => 1);
+      final c = ProviderContainer(
+        overrides: [p.overrideWithValue(() => 2)],
+      );
+
+      final fn = c.read(p);
+      expect(fn(), 2);
+
+      c.invalidate(p);
+      final fn2 = c.read(p);
+      expect(fn2(), 2);
+
+      c.dispose();
+    });
   });
 
   group('AsyncProvider (future)', () {
