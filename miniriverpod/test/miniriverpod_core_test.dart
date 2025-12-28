@@ -367,6 +367,20 @@ void main() {
       c.dispose();
     });
 
+    test('initial error has null previous', () async {
+      final p = AsyncProvider<int>((_) async {
+        throw StateError('boom');
+      });
+      final c = ProviderContainer();
+
+      await expectLater(c.read(p.future), throwsA(isA<StateError>()));
+      final s = c.read(p);
+      expect(s, isA<AsyncError<int>>());
+      expect((s as AsyncError<int>).previous, isNull);
+
+      c.dispose();
+    });
+
     test('refreshValue keepPrevious=true / false', () async {
       var count = 0;
       final p = AsyncProvider<int>(
