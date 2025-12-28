@@ -138,6 +138,42 @@ void main() {
 
       c.dispose();
     });
+
+    test('isRefreshing keeps previous and future waits for fresh data', () async {
+      var built = 0;
+      final completer = Completer<int>();
+      final p = AsyncProvider<int>(
+        (ref) {
+          built++;
+          if (built == 1) return 1;
+          return completer.future;
+        },
+      );
+      final c = ProviderContainer();
+
+      final s0 = c.read(p) as AsyncData<int>;
+      expect(s0.value, 1);
+
+      c.invalidate(p, keepPrevious: true);
+      final s1 = c.read(p) as AsyncData<int>;
+      expect(s1.isRefreshing, true);
+      expect(s1.value, 1);
+
+      final f = c.read(p.future);
+      var completed = false;
+      f.then((_) => completed = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(completed, false);
+
+      completer.complete(2);
+      expect(await f, 2);
+
+      final s2 = c.read(p) as AsyncData<int>;
+      expect(s2.isRefreshing, false);
+      expect(s2.value, 2);
+
+      c.dispose();
+    });
   });
 
   group('AsyncProvider (stream emit + strict dispose)', () {
