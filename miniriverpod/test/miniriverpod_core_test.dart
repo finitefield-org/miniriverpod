@@ -528,6 +528,44 @@ void main() {
       sub.close();
       c.dispose();
     });
+
+    test('refreshValue keepPrevious keeps refreshing until emit updates', () async {
+      final controllers = <StreamController<int>>[];
+      final completer = Completer<int>();
+      var buildCount = 0;
+
+      final p = AsyncProvider<int>((ref) {
+        buildCount++;
+        final ctrl = StreamController<int>();
+        controllers.add(ctrl);
+        ref.onDispose(() => unawaited(ctrl.close()));
+        ref.emit(ctrl.stream);
+        if (buildCount == 1) {
+          return 0;
+        }
+        return completer.future;
+      });
+
+      final c = ProviderContainer();
+      expect((c.read(p) as AsyncData<int>).value, 0);
+
+      final f = c.refreshValue(p, keepPrevious: true);
+      final s1 = c.read(p) as AsyncData<int>;
+      expect(s1.isRefreshing, true);
+      expect(s1.value, 0);
+
+      controllers.last.add(5);
+      await Future<void>.delayed(Duration.zero);
+      final s2 = c.read(p) as AsyncData<int>;
+      expect(s2.value, 5);
+      expect(s2.isRefreshing, false);
+
+      completer.complete(9);
+      await f;
+      expect((c.read(p) as AsyncData<int>).value, 9);
+
+      c.dispose();
+    });
   });
 
   group('onDispose buffering during build', () {
