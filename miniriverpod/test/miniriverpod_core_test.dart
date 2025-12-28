@@ -392,6 +392,21 @@ void main() {
   });
 
   group('AsyncProvider (future)', () {
+    test('sync build returns AsyncData and future completes immediately', () async {
+      final p = AsyncProvider<int>((_) => 7);
+      final c = ProviderContainer();
+
+      final s0 = c.read(p);
+      expect(s0, isA<AsyncData<int>>());
+      expect((s0 as AsyncData<int>).value, 7);
+
+      final fut = c.read(p.future);
+      expect(fut, completion(7));
+      await fut;
+
+      c.dispose();
+    });
+
     test('initial loading then data; future selector completes', () async {
       final p = AsyncProvider<int>(
         (ref) async {
