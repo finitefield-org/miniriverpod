@@ -469,6 +469,21 @@ void main() {
       c.dispose();
     });
 
+    test('sync throw sets AsyncError without passing through loading', () async {
+      final p = AsyncProvider<int>((_) {
+        throw StateError('boom');
+      });
+      final c = ProviderContainer();
+
+      final s = c.read(p);
+      expect(s, isA<AsyncError<int>>());
+      expect((s as AsyncError<int>).error, isA<StateError>());
+
+      await expectLater(c.read(p.future), throwsA(isA<StateError>()));
+
+      c.dispose();
+    });
+
     test('initial error has null previous', () async {
       final p = AsyncProvider<int>((_) async {
         throw StateError('boom');
