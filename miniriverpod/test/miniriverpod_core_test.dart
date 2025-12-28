@@ -177,6 +177,19 @@ void main() {
     });
   });
 
+  group('Overrides', () {
+    test('overrides affect dependent providers', () {
+      final a = Provider<int>((_) => 1);
+      final b = Provider<int>((ref) => ref.watch(a) + 1);
+      final c = ProviderContainer(
+        overrides: [a.overrideWithValue(10)],
+      );
+
+      expect(c.read(b), 11);
+      c.dispose();
+    });
+  });
+
   group('AsyncProvider (future)', () {
     test('initial loading then data; future selector completes', () async {
       final p = AsyncProvider<int>(
@@ -202,6 +215,22 @@ void main() {
       expect(s1, isA<AsyncData<int>>());
       expect((s1 as AsyncData<int>).value, 42);
 
+      c.dispose();
+    });
+
+    test('override provides overridden async value', () async {
+      final p = AsyncProvider<int>((_) async => 1);
+      final c = ProviderContainer(
+        overrides: [
+          ProviderOverride<AsyncValue<int>>(
+            p,
+            Provider<AsyncValue<int>>((_) => const AsyncData<int>(7)),
+          ),
+        ],
+      );
+
+      expect(await c.read(p.future), 7);
+      expect((c.read(p) as AsyncData<int>).value, 7);
       c.dispose();
     });
 
@@ -616,6 +645,25 @@ void main() {
 
       await f1;
       expect(c.read(p), 1);
+      c.dispose();
+    });
+  });
+
+  group('MutationToken', () {
+    test('initial state is Idle and errors update state', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#state);
+      final c = ProviderContainer();
+
+      expect(c.read(token), isA<IdleMutationState<int>>());
+
+      final call = p.mutate(token, (_) async {
+        throw StateError('fail');
+      });
+      await expectLater(c.invoke(call), throwsA(isA<StateError>()));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(c.read(token), isA<ErrorMutationState<int>>());
       c.dispose();
     });
   });
