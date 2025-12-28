@@ -128,7 +128,8 @@ abstract class ProviderBase<State> {
   Object? get argument => args;
 
   /// args+型名からKeyを生成
-  ProviderKey get key => ProviderKey(runtimeType.toString(), _hashArgs(args));
+  ProviderKey get key =>
+      ProviderKey(runtimeType.toString(), _hashArgs(args ?? this));
 
   /// 未購読で自動破棄するか
   bool get autoDispose => false;
@@ -789,6 +790,24 @@ final class KeepAliveLink {
   }
 }
 
+final class _PendingKeepAlive {
+  bool _closed = false;
+  KeepAliveLink? _link;
+
+  void attach(KeepAliveLink link) {
+    _link = link;
+    if (_closed) {
+      link.close();
+    }
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _link?.close();
+  }
+}
+
 /// ------------------------------
 /// ProviderContainer / Ref 実装
 /// ------------------------------
@@ -811,6 +830,7 @@ class ProviderContainer {
   final Map<ProviderKey, _Node<dynamic>> _nodes = {};
   final Map<ProviderKey, List<void Function()>> _pendingDisposers = {};
   final Map<ProviderKey, List<_RefLifecycle>> _pendingRefLifecycles = {};
+  final Map<ProviderKey, List<_PendingKeepAlive>> _pendingKeepAlives = {};
   final Map<ProviderKey, ProviderBase<dynamic>> _providers = {};
   final Map<ProviderKey, Set<ProviderKey>> _dependencies = {};
   final Map<ProviderKey, Set<ProviderKey>> _dependents = {};
@@ -1164,6 +1184,7 @@ class ProviderContainer {
     _concStates.clear();
     _pendingDisposers.clear();
     _pendingRefLifecycles.clear();
+    _pendingKeepAlives.clear();
     _providers.clear();
     _dependencies.clear();
     _dependents.clear();
@@ -1195,6 +1216,8 @@ class ProviderContainer {
       // 登録 & pending onDispose を移送
       _providers[key] = actualProvider;
       _nodes[provider.key] = node;
+      _attachPendingKeepAlives(key, node);
+      _attachPendingKeepAlives(key, node);
       final pend = _pendingDisposers.remove(provider.key);
       if (pend != null) {
         for (final cb in pend) {
@@ -1285,6 +1308,7 @@ class ProviderContainer {
 
       _providers[provider.key] = provider;
       _nodes[provider.key] = node;
+      _attachPendingKeepAlives(provider.key, node);
       _attachDependencyListener(provider.key, node);
       // pending は通常発生しないが、あれば移送
       final pend2 = _pendingDisposers.remove(provider.key);
@@ -1349,6 +1373,14 @@ class ProviderContainer {
     _pendingRefLifecycles
         .putIfAbsent(key, () => <_RefLifecycle>[])
         .add(lifecycle);
+  }
+
+  void _attachPendingKeepAlives(ProviderKey key, _Node<dynamic> node) {
+    final pend = _pendingKeepAlives.remove(key);
+    if (pend == null) return;
+    for (final pending in pend) {
+      pending.attach(node.keepAlive(this));
+    }
   }
 
   void _disposeNode(ProviderKey key) {
@@ -1452,7 +1484,11 @@ class ProviderContainer {
   KeepAliveLink _keepAlive(ProviderKey key) {
     final node = _nodes[key];
     if (node == null) {
-      throw StateError('keepAlive called outside of provider build?');
+      final pending = _PendingKeepAlive();
+      _pendingKeepAlives
+          .putIfAbsent(key, () => <_PendingKeepAlive>[])
+          .add(pending);
+      return KeepAliveLink._(pending.close);
     }
     return node.keepAlive(this);
   }

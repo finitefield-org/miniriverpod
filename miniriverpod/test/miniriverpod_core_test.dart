@@ -75,6 +75,35 @@ void main() {
       });
     });
 
+    test('autoDispose: keepAlive prevents disposal until link closes', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        late KeepAliveLink link;
+        final p = Provider<int>(
+          (ref) {
+            link = ref.keepAlive();
+            ref.onDispose(() => disposed++);
+            return 1;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        final cancel = c.listen<int>(p, (_, _) {});
+        cancel.close();
+
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 0);
+
+        link.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
     test('notifier returns provider instance with correct type', () {
       final p = _CounterProvider();
       final c = ProviderContainer();
@@ -111,6 +140,24 @@ void main() {
       final fn2 = c.read(p);
       expect(fn2(), 2);
 
+      c.dispose();
+    });
+  });
+
+  group('Dependencies', () {
+    test('watch rebuilds when dependency changes', () async {
+      var base = 0;
+      final a = Provider<int>((_) => base);
+      final b = Provider<int>((ref) => ref.watch(a) + 1);
+      final c = ProviderContainer();
+
+      expect(c.read(b), 1);
+
+      base = 41;
+      c.invalidate(a);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(c.read(b), 42);
       c.dispose();
     });
   });
@@ -323,6 +370,36 @@ void main() {
     });
   });
 
+  group('ProviderObserver', () {
+    test('reports add/update/dispose for autoDispose provider', () {
+      fakeAsync((fa) {
+        final observer = _RecordingObserver();
+        var counter = 0;
+        final p = Provider<int>(
+          (ref) => ++counter,
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer(observers: [observer]);
+        final sub = c.listen<int>(p, (_, __) {});
+
+        expect(observer.adds, [1]);
+        expect(observer.updates, isEmpty);
+
+        c.invalidate(p);
+        fa.flushMicrotasks();
+        expect(observer.updates, ['1->2']);
+
+        sub.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(observer.disposeCount, 1);
+
+        c.dispose();
+      });
+    });
+  });
+
   group('Ref.listen helper', () {
     test('fires initial value and auto-cancels when owner disposes', () async {
       var targetVal = 0;
@@ -480,4 +557,29 @@ void main() {
 
 final class _CounterProvider extends Provider<int> {
   _CounterProvider() : super((ref) => 0);
+}
+
+final class _RecordingObserver extends ProviderObserver {
+  final List<Object?> adds = [];
+  final List<String> updates = [];
+  int disposeCount = 0;
+
+  @override
+  void didAddProvider(ProviderObserverContext context, Object? value) {
+    adds.add(value);
+  }
+
+  @override
+  void didUpdateProvider(
+    ProviderObserverContext context,
+    Object? previousValue,
+    Object? newValue,
+  ) {
+    updates.add('$previousValue->$newValue');
+  }
+
+  @override
+  void didDisposeProvider(ProviderObserverContext context) {
+    disposeCount++;
+  }
 }
