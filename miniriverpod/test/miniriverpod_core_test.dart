@@ -1216,6 +1216,33 @@ void main() {
       c.dispose();
     });
 
+    test('queue: error does not stop subsequent runs', () async {
+      final counter = Provider<int>((ref) => 0);
+      final mutQueue = counter.mutation<int>(#queueError);
+
+      Call<int> fail() => counter.mutate(mutQueue, (ref) async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        throw StateError('boom');
+      }, concurrency: Concurrency.queue);
+
+      Call<int> succeed() => counter.mutate(mutQueue, (ref) async {
+        final next = ref.watch(counter) + 1;
+        ref.state = next;
+        return next;
+      }, concurrency: Concurrency.queue);
+
+      final c = ProviderContainer();
+
+      final f1 = c.invoke(fail());
+      final f2 = c.invoke(succeed());
+
+      await expectLater(f1, throwsA(isA<StateError>()));
+      expect(await f2, 1);
+      expect(c.read(counter), 1);
+
+      c.dispose();
+    });
+
     test('restart: newer run cancels previous one', () async {
       final p = Provider<int>((ref) => 0);
       final mut = p.mutation<void>(#restart);

@@ -257,7 +257,7 @@ class RenameButton extends ConsumerWidget {
 ### 並行制御（Concurrency）
 
 * `concurrent`（既定）：同時実行すべて許可
-* `queue`：直列実行（FIFO）
+* `queue`：直列実行（FIFO）。途中のエラーが出ても**後続は続行**します
 * `restart`：**最新のみ有効**。古い実行は `CancelledMutation` を投げて終了
 * `dropLatest`：**実行中は新規を即ドロップ**。呼び出し側に `DroppedMutation` を投げる
 
