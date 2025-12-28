@@ -247,6 +247,32 @@ void main() {
     });
   });
 
+  group('Ref.mounted', () {
+    test('mounted turns false when onDispose fires', () {
+      Ref? captured;
+      bool? mountedAtDispose;
+      final p = Provider<int>(
+        (ref) {
+          captured ??= ref;
+          ref.onDispose(() {
+            mountedAtDispose = ref.mounted;
+          });
+          return 1;
+        },
+      );
+
+      final c = ProviderContainer();
+      expect(c.read(p), 1);
+      expect(captured?.mounted, true);
+
+      c.invalidate(p);
+      expect(mountedAtDispose, false);
+      expect(captured?.mounted, false);
+
+      c.dispose();
+    });
+  });
+
   group('Scope', () {
     test('getScope returns injected value', () {
       final token = Scope<String>.required('message');

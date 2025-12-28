@@ -650,6 +650,9 @@ abstract class _Node<State> {
   int _keeps = 0;
   Timer? _disposeTimer;
 
+  // --- Ref lifecycle tracking ---
+  final List<_RefLifecycle> _refLifecycles = [];
+
   void _cancelDisposeTimer() {
     _disposeTimer?.cancel();
     _disposeTimer = null;
@@ -691,14 +694,20 @@ abstract class _Node<State> {
   final List<void Function()> _disposeCallbacks = [];
 
   void addDispose(void Function() cb) => _disposeCallbacks.add(cb);
+  void addRefLifecycle(_RefLifecycle lifecycle) =>
+      _refLifecycles.add(lifecycle);
 
   void runDisposers() {
+    for (final lifecycle in _refLifecycles) {
+      lifecycle.mounted = false;
+    }
     for (var i = _disposeCallbacks.length - 1; i >= 0; i--) {
       try {
         _disposeCallbacks[i]();
       } catch (_) {}
     }
     _disposeCallbacks.clear();
+    _refLifecycles.clear();
   }
 
   void dispose(); // subclassで実装（controller/streamを閉じる）
@@ -800,6 +809,7 @@ class ProviderContainer {
 
   final Map<ProviderKey, _Node<dynamic>> _nodes = {};
   final Map<ProviderKey, List<void Function()>> _pendingDisposers = {};
+  final Map<ProviderKey, List<_RefLifecycle>> _pendingRefLifecycles = {};
   final Map<ProviderKey, ProviderBase<dynamic>> _providers = {};
   final Map<ProviderKey, Set<ProviderKey>> _dependencies = {};
   final Map<ProviderKey, Set<ProviderKey>> _dependents = {};
@@ -1151,6 +1161,7 @@ class ProviderContainer {
 
     _concStates.clear();
     _pendingDisposers.clear();
+    _pendingRefLifecycles.clear();
     _providers.clear();
     _dependencies.clear();
     _dependents.clear();
@@ -1186,6 +1197,12 @@ class ProviderContainer {
           node.addDispose(cb);
         }
       }
+      final pendRefs = _pendingRefLifecycles.remove(provider.key);
+      if (pendRefs != null) {
+        for (final lifecycle in pendRefs) {
+          node.addRefLifecycle(lifecycle);
+        }
+      }
       _attachDependencyListener(key, node);
       _setDependencies(key, deps);
       _notifyDidAdd(actualProvider, node.state);
@@ -1209,6 +1226,12 @@ class ProviderContainer {
       if (pend != null) {
         for (final cb in pend) {
           node.addDispose(cb);
+        }
+      }
+      final pendRefs = _pendingRefLifecycles.remove(provider.key);
+      if (pendRefs != null) {
+        for (final lifecycle in pendRefs) {
+          node.addRefLifecycle(lifecycle);
         }
       }
       _attachDependencyListener(key, node);
@@ -1267,6 +1290,12 @@ class ProviderContainer {
           node.addDispose(cb);
         }
       }
+      final pendRefs = _pendingRefLifecycles.remove(provider.key);
+      if (pendRefs != null) {
+        for (final lifecycle in pendRefs) {
+          node.addRefLifecycle(lifecycle);
+        }
+      }
       _notifyDidAdd(provider, node.state);
       return node;
     }
@@ -1306,6 +1335,17 @@ class ProviderContainer {
     }
     // まだノードが無い（build中など）→ 一時退避しておき、作成時に移送
     _pendingDisposers.putIfAbsent(key, () => <void Function()>[]).add(cb);
+  }
+
+  void _registerRefLifecycle(ProviderKey key, _RefLifecycle lifecycle) {
+    final node = _nodes[key];
+    if (node != null) {
+      node.addRefLifecycle(lifecycle);
+      return;
+    }
+    _pendingRefLifecycles
+        .putIfAbsent(key, () => <_RefLifecycle>[])
+        .add(lifecycle);
   }
 
   void _disposeNode(ProviderKey key) {
@@ -1470,7 +1510,10 @@ class Ref {
     Set<ProviderKey>? depsCollector,
   }) : _mutationKey = mutationKey,
        _runId = runId,
-       _depsCollector = depsCollector;
+       _depsCollector = depsCollector,
+       _lifecycle = _RefLifecycle() {
+    container._registerRefLifecycle(_ownerKey, _lifecycle);
+  }
 
   final ProviderContainer container;
   final ProviderKey _ownerKey;
@@ -1479,12 +1522,16 @@ class Ref {
   final String? _mutationKey;
   final int? _runId;
   final Set<ProviderKey>? _depsCollector;
+  final _RefLifecycle _lifecycle;
 
   /// このRefが属するミューテーションがキャンセル扱い（restart等）かどうか
   bool get isCancelled =>
       _mutationKey != null &&
       _runId != null &&
       !container._isRunCurrent(_mutationKey, _runId);
+
+  /// Ref が有効なら true（onDispose 発火後は false）
+  bool get mounted => _lifecycle.mounted;
 
   /// キャンセルなら例外を投げる（任意で利用可）
   void checkCancelled() {
@@ -1593,9 +1640,18 @@ class Ref {
   }) => container.refreshValue(provider, keepPrevious: keepPrevious);
 
   // ---- onDispose（Providerのリビルド/破棄時） ----
-  void onDispose(void Function() cb) =>
-      container._addDisposeCallback(_ownerKey, cb);
+  void onDispose(void Function() cb) => container._addDisposeCallback(
+    _ownerKey,
+    () {
+      _lifecycle.mounted = false;
+      cb();
+    },
+  );
 
   // ---- keepAlive（autoDispose抑止） ----
   KeepAliveLink keepAlive() => container._keepAlive(_ownerKey);
+}
+
+final class _RefLifecycle {
+  bool mounted = true;
 }
