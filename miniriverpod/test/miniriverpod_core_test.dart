@@ -104,6 +104,38 @@ void main() {
       });
     });
 
+    test('autoDispose: keepAlive reference count requires all closes', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        late KeepAliveLink link1;
+        late KeepAliveLink link2;
+        final p = Provider<int>(
+          (ref) {
+            link1 = ref.keepAlive();
+            link2 = ref.keepAlive();
+            ref.onDispose(() => disposed++);
+            return 1;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        final cancel = c.listen<int>(p, (_, _) {});
+        cancel.close();
+
+        link1.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 0);
+
+        link2.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
     test('notifier returns provider instance with correct type', () {
       final p = _CounterProvider();
       final c = ProviderContainer();
@@ -153,6 +185,26 @@ void main() {
       }, fireImmediately: true);
 
       expect(events, ['null->10']);
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('listen without fireImmediately uses initial previous', () async {
+      var value = 0;
+      final p = Provider<int>((_) => value);
+      final c = ProviderContainer();
+      final events = <String>[];
+
+      final sub = c.listen<int>(p, (prev, next) {
+        events.add('$prev->$next');
+      });
+
+      value = 1;
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events, ['0->1']);
 
       sub.close();
       c.dispose();
@@ -400,6 +452,41 @@ void main() {
       await ctrl.close();
       c.dispose();
     });
+
+    test('invalidate keepPrevious=false returns to loading', () async {
+      final controllers = <StreamController<int>>[];
+      final completer = Completer<int>();
+      var buildCount = 0;
+
+      final p = AsyncProvider<int>((ref) {
+        buildCount++;
+        final ctrl = StreamController<int>();
+        controllers.add(ctrl);
+        ref.onDispose(() => unawaited(ctrl.close()));
+        ref.emit(ctrl.stream);
+        if (buildCount == 1) {
+          return 0;
+        }
+        return completer.future;
+      });
+
+      final c = ProviderContainer();
+
+      expect((c.read(p) as AsyncData<int>).value, 0);
+      controllers.last.add(5);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect((c.read(p) as AsyncData<int>).value, 5);
+
+      c.invalidate(p, keepPrevious: false);
+      final loading = c.read(p) as AsyncLoading<int>;
+      expect(loading.previous, 5);
+
+      completer.complete(9);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect((c.read(p) as AsyncData<int>).value, 9);
+
+      c.dispose();
+    });
   });
 
   group('onDispose buffering during build', () {
@@ -492,6 +579,20 @@ void main() {
 
         c.dispose();
       });
+    });
+
+    test('dispose notifies all providers', () {
+      final observer = _RecordingObserver();
+      final p1 = Provider<int>((_) => 1);
+      final p2 = Provider<int>((_) => 2);
+      final c = ProviderContainer(observers: [observer]);
+
+      expect(c.read(p1), 1);
+      expect(c.read(p2), 2);
+      expect(observer.adds, [1, 2]);
+
+      c.dispose();
+      expect(observer.disposeCount, 2);
     });
   });
 
@@ -664,6 +765,48 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(c.read(token), isA<ErrorMutationState<int>>());
+      c.dispose();
+    });
+
+    test('restart does not emit error from cancelled run', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#restartError);
+      final c = ProviderContainer();
+
+      final states = <MutationState<int>>[];
+      final sub = c.listen<MutationState<int>>(token, (_, next) {
+        states.add(next);
+      });
+
+      Call<int> failAfter(Duration delay) => p.mutate(token, (ref) async {
+        await Future<void>.delayed(delay);
+        throw StateError('old');
+      }, concurrency: Concurrency.restart);
+
+      Call<int> succeedAfter(Duration delay, int value) =>
+          p.mutate(token, (ref) async {
+            await Future<void>.delayed(delay);
+            return value;
+          }, concurrency: Concurrency.restart);
+
+      final f1 = c.invoke(failAfter(const Duration(milliseconds: 30)));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f2 = c.invoke(succeedAfter(const Duration(milliseconds: 10), 1));
+
+      await expectLater(f1, throwsA(isA<StateError>()));
+      expect(await f2, 1);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        states.any((s) => s is ErrorMutationState<int>),
+        isFalse,
+      );
+      expect(
+        states.any((s) => s is SuccessMutationState<int>),
+        isTrue,
+      );
+
+      sub.close();
       c.dispose();
     });
   });

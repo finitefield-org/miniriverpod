@@ -1182,8 +1182,8 @@ class ProviderContainer {
 
   /// コンテナ全体の破棄
   void dispose() {
-    for (final node in _nodes.values) {
-      node.dispose();
+    for (final key in _nodes.keys.toList()) {
+      _disposeNode(key);
     }
     _nodes.clear();
 
