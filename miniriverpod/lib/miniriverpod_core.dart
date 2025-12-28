@@ -758,6 +758,7 @@ final class _AsyncNode<S> extends _Node<S> {
   });
 
   S _state;
+  int _buildId = 0;
   StreamSubscription? _sub;
 
   final _controller = StreamController<S>.broadcast();
@@ -946,28 +947,39 @@ class ProviderContainer {
 
       final deps = <ProviderKey>{};
       final ref = Ref._(this, provider.key, depsCollector: deps);
+      final buildId = ++asyncNode._buildId;
       try {
         final res = ap.build(ref);
 
         if (res is Future) {
           res.then(
             (value) {
-              if (asyncNode._controller.isClosed) return;
+              if (asyncNode._controller.isClosed ||
+                  asyncNode._buildId != buildId) {
+                return;
+              }
               asyncNode.state = ap.makeData(value);
             },
             onError: (e, st) {
-              if (asyncNode._controller.isClosed) return;
+              if (asyncNode._controller.isClosed ||
+                  asyncNode._buildId != buildId) {
+                return;
+              }
               asyncNode.state = ap.makeError(e, st, prev);
               _notifyDidFail(actualProvider, e, st);
             },
           ).whenComplete(() => _setDependencies(provider.key, deps));
         } else {
           _setDependencies(provider.key, deps);
-          asyncNode.state = ap.makeData(res);
+          if (asyncNode._buildId == buildId) {
+            asyncNode.state = ap.makeData(res);
+          }
         }
       } catch (e, st) {
         _setDependencies(provider.key, deps);
-        asyncNode.state = ap.makeError(e, st, prev);
+        if (asyncNode._buildId == buildId) {
+          asyncNode.state = ap.makeError(e, st, prev);
+        }
         _notifyDidFail(actualProvider, e, st);
       }
       return;
@@ -1004,29 +1016,38 @@ class ProviderContainer {
 
     final deps = <ProviderKey>{};
     final ref = Ref._(this, provider.key, depsCollector: deps);
+    final buildId = ++node._buildId;
     try {
       final res = (actualProvider as AsyncProvider<T>).build(ref);
       if (res is Future<T>) {
         return res.then(
           (value) {
-            node.state = AsyncData<T>(value);
+            if (node._buildId == buildId) {
+              node.state = AsyncData<T>(value);
+            }
             _setDependencies(provider.key, deps);
             return value;
           },
           onError: (e, st) {
-            node.state = AsyncError<T>(e, st, previous: prev as T?);
+            if (node._buildId == buildId) {
+              node.state = AsyncError<T>(e, st, previous: prev as T?);
+            }
             _notifyDidFail(actualProvider, e, st);
             _setDependencies(provider.key, deps);
             return Future<T>.error(e, st);
           },
         );
       } else {
-        node.state = AsyncData<T>(res);
+        if (node._buildId == buildId) {
+          node.state = AsyncData<T>(res);
+        }
         _setDependencies(provider.key, deps);
         return Future<T>.value(res);
       }
     } catch (e, st) {
-      node.state = AsyncError<T>(e, st, previous: prev as T?);
+      if (node._buildId == buildId) {
+        node.state = AsyncError<T>(e, st, previous: prev as T?);
+      }
       _notifyDidFail(actualProvider, e, st);
       _setDependencies(provider.key, deps);
       return Future<T>.error(e, st);
@@ -1301,27 +1322,32 @@ class ProviderContainer {
       // buildAsyncを実行
       final deps = <ProviderKey>{};
       final ref = Ref._(this, key, depsCollector: deps);
+      final buildId = ++node._buildId;
       try {
         final res = ap.build(ref);
         if (res is Future) {
           res.then(
             (value) {
-              if (node._controller.isClosed) return;
+              if (node._controller.isClosed || node._buildId != buildId) return;
               node.state = ap.makeData(value);
             },
             onError: (e, st) {
-              if (node._controller.isClosed) return;
+              if (node._controller.isClosed || node._buildId != buildId) return;
               node.state = ap.makeError(e, st);
               _notifyDidFail(actualProvider, e, st);
             },
           ).whenComplete(() => _setDependencies(key, deps));
         } else {
           _setDependencies(key, deps);
-          node.state = ap.makeData(res);
+          if (node._buildId == buildId) {
+            node.state = ap.makeData(res);
+          }
         }
       } catch (e, st) {
         _setDependencies(key, deps);
-        node.state = ap.makeError(e, st);
+        if (node._buildId == buildId) {
+          node.state = ap.makeError(e, st);
+        }
         _notifyDidFail(actualProvider, e, st);
       }
       return node;

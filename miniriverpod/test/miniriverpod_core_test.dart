@@ -416,6 +416,40 @@ void main() {
       c.dispose();
     });
 
+    test('refreshValue keepPrevious ties future to latest refresh', () async {
+      var buildCount = 0;
+      final completers = <Completer<int>>[];
+      final p = AsyncProvider<int>(
+        (ref) {
+          buildCount++;
+          if (buildCount == 1) return 0;
+          final completer = Completer<int>();
+          completers.add(completer);
+          return completer.future;
+        },
+      );
+      final c = ProviderContainer();
+
+      expect((c.read(p) as AsyncData<int>).value, 0);
+
+      final f1 = c.refreshValue(p, keepPrevious: true);
+      final f2 = c.refreshValue(p, keepPrevious: true);
+      final latest = c.read(p.future);
+
+      completers[1].complete(2);
+      expect(await latest, 2);
+      expect((c.read(p) as AsyncData<int>).value, 2);
+
+      completers[0].complete(1);
+      await Future<void>.delayed(Duration.zero);
+      expect((c.read(p) as AsyncData<int>).value, 2);
+
+      expect(await f2, 2);
+      expect(await f1, 1);
+
+      c.dispose();
+    });
+
     test('isRefreshing keeps previous and future waits for fresh data', () async {
       var built = 0;
       final completer = Completer<int>();
