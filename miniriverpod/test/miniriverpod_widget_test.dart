@@ -68,4 +68,43 @@ void main() {
     // 片付けのマイクロタスクを消化
     await tester.pump();
   });
+
+  testWidgets('UncontrolledProviderScope does not dispose container', (
+    tester,
+  ) async {
+    var disposed = 0;
+    final p = Provider<int>((ref) {
+      ref.onDispose(() => disposed++);
+      return 1;
+    });
+
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              expect(identical(ref.container, container), isTrue);
+              return Text(
+                'v=${ref.watch(p)}',
+                textDirection: TextDirection.ltr,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed, 0);
+
+    // Unmounting the widget tree must not dispose the container.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(disposed, 0);
+
+    container.dispose();
+    expect(disposed, 1);
+  });
 }

@@ -9,11 +9,13 @@ class ProviderScope extends StatefulWidget {
     super.key,
     this.container,
     this.overrides = const [],
+    this.observers = const [],
     required this.child,
   });
 
   final ProviderContainer? container;
-  final List<ScopeOverride<dynamic>> overrides;
+  final List<Override> overrides;
+  final List<ProviderObserver> observers;
   final Widget child;
 
   static ProviderContainer of(BuildContext context) {
@@ -27,6 +29,21 @@ class ProviderScope extends StatefulWidget {
   State<ProviderScope> createState() => _ProviderScopeState();
 }
 
+class UncontrolledProviderScope extends StatefulWidget {
+  const UncontrolledProviderScope({
+    super.key,
+    required this.container,
+    required this.child,
+  });
+
+  final ProviderContainer container;
+  final Widget child;
+
+  @override
+  State<UncontrolledProviderScope> createState() =>
+      _UncontrolledProviderScopeState();
+}
+
 class _ProviderScopeState extends State<ProviderScope> {
   late ProviderContainer _container;
   late final bool _ownsContainer; // 内部生成かどうか
@@ -36,7 +53,11 @@ class _ProviderScopeState extends State<ProviderScope> {
     super.initState();
     _ownsContainer = widget.container == null;
     _container =
-        widget.container ?? ProviderContainer(overrides: widget.overrides);
+        widget.container ??
+        ProviderContainer(
+          overrides: widget.overrides,
+          observers: widget.observers,
+        );
   }
 
   @override
@@ -61,6 +82,17 @@ class _ProviderScopeState extends State<ProviderScope> {
   @override
   Widget build(BuildContext context) {
     return _ProviderScopeInherited(container: _container, child: widget.child);
+  }
+}
+
+class _UncontrolledProviderScopeState
+    extends State<UncontrolledProviderScope> {
+  @override
+  Widget build(BuildContext context) {
+    return _ProviderScopeInherited(
+      container: widget.container,
+      child: widget.child,
+    );
   }
 }
 
@@ -93,7 +125,7 @@ class _ConsumerState extends State<Consumer> {
   late ProviderContainer _container;
 
   // key文字列 -> 解除関数
-  final Map<String, VoidCallback> _cancels = {};
+  final Map<String, ProviderSubscription<dynamic>> _cancels = {};
   final Set<String> _watchedThisBuild = {};
 
   bool _rebuildScheduled = false; // 再描画の二重スケジュール防止
@@ -122,7 +154,7 @@ class _ConsumerState extends State<Consumer> {
   @override
   void dispose() {
     for (final c in _cancels.values) {
-      c();
+      c.close();
     }
     _cancels.clear();
     super.dispose();
@@ -139,7 +171,7 @@ class _ConsumerState extends State<Consumer> {
         _watchedThisBuild.add(k);
         if (!_cancels.containsKey(k)) {
           // 現在値の即時通知が来ても、再描画は次フレームに延ばす
-          final cancel = _container.listen<S>(provider, (_) {
+          final cancel = _container.listen<S>(provider, (_, _) {
             if (!mounted) return;
             _markNeedsBuildSafely();
           });
@@ -155,7 +187,7 @@ class _ConsumerState extends State<Consumer> {
         .where((k) => !_watchedThisBuild.contains(k))
         .toList();
     for (final k in toRemove) {
-      _cancels.remove(k)?.call();
+      _cancels.remove(k)?.close();
     }
     return child;
   }
@@ -181,7 +213,7 @@ class ConsumerWidgetElement extends ComponentElement {
   ProviderContainer? _container;
 
   // key文字列 -> 解除関数
-  final Map<String, VoidCallback> _cancels = {};
+  final Map<String, ProviderSubscription<dynamic>> _cancels = {};
   final Set<String> _watchedThisBuild = {};
 
   bool _rebuildScheduled = false;
@@ -203,7 +235,7 @@ class ConsumerWidgetElement extends ComponentElement {
   @override
   void unmount() {
     for (final c in _cancels.values) {
-      c();
+      c.close();
     }
     _cancels.clear();
     super.unmount();
@@ -222,7 +254,7 @@ class ConsumerWidgetElement extends ComponentElement {
         final k = provider.key.toString();
         _watchedThisBuild.add(k);
         if (!_cancels.containsKey(k)) {
-          final cancel = _container!.listen<S>(provider, (_) {
+          final cancel = _container!.listen<S>(provider, (_, _) {
             _markNeedsBuildSafely();
           });
           _cancels[k] = cancel;
@@ -238,7 +270,7 @@ class ConsumerWidgetElement extends ComponentElement {
         .where((k) => !_watchedThisBuild.contains(k))
         .toList();
     for (final k in toRemove) {
-      _cancels.remove(k)?.call();
+      _cancels.remove(k)?.close();
     }
 
     return child;
@@ -268,7 +300,7 @@ class ConsumerStatefulElement extends StatefulElement {
   ProviderContainer? _container;
 
   // key文字列 -> 解除関数
-  final Map<String, VoidCallback> _cancels = {};
+  final Map<String, ProviderSubscription<dynamic>> _cancels = {};
   final Set<String> _watchedThisBuild = {};
 
   bool _rebuildScheduled = false;
@@ -291,7 +323,7 @@ class ConsumerStatefulElement extends StatefulElement {
   @override
   void unmount() {
     for (final c in _cancels.values) {
-      c();
+      c.close();
     }
     _cancels.clear();
     super.unmount();
@@ -304,7 +336,7 @@ class ConsumerStatefulElement extends StatefulElement {
     if (!identical(newContainer, _container)) {
       // Containerが差し替わったら既存購読を全破棄
       for (final c in _cancels.values) {
-        c();
+        c.close();
       }
       _cancels.clear();
       _container = newContainer;
@@ -321,7 +353,7 @@ class ConsumerStatefulElement extends StatefulElement {
         final k = provider.key.toString();
         _watchedThisBuild.add(k);
         if (!_cancels.containsKey(k)) {
-          final cancel = _container!.listen<S>(provider, (_) {
+          final cancel = _container!.listen<S>(provider, (_, _) {
             _markNeedsBuildSafely();
           });
           _cancels[k] = cancel;
@@ -337,7 +369,7 @@ class ConsumerStatefulElement extends StatefulElement {
         .where((k) => !_watchedThisBuild.contains(k))
         .toList();
     for (final k in toRemove) {
-      _cancels.remove(k)?.call();
+      _cancels.remove(k)?.close();
     }
   }
 }
@@ -349,16 +381,29 @@ abstract class WidgetRef {
   ProviderContainer get container;
 
   S watch<S>(ProviderBase<S> provider);
+  S read<S>(ProviderBase<S> provider);
 
   Future<R> invoke<R>(Call<R> call);
 
   T scope<T>(Scope<T> token);
 
+  ProviderSubscription<S> listenManual<S>(
+    ProviderBase<S> provider,
+    void Function(S? previous, S next) listener, {
+    bool fireImmediately = false,
+  });
+
+  ProviderSubscription<S> listen<S>(
+    ProviderBase<S> provider,
+    void Function(S? previous, S next) listener, {
+    bool fireImmediately = false,
+  });
+
   void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true});
   T refresh<T>(Provider<T> provider);
   Future<T> refreshValue<T>(
     AsyncProvider<T> provider, {
-    bool keepPrevious = true,
+      bool keepPrevious = true,
   });
 }
 
@@ -381,10 +426,39 @@ class _WidgetRefImpl implements WidgetRef {
   }
 
   @override
+  S read<S>(ProviderBase<S> provider) => container.read(provider);
+
+  @override
   Future<R> invoke<R>(Call<R> call) => container.invoke(call);
 
   @override
   T scope<T>(Scope<T> token) => container.getScope(token);
+
+  @override
+  ProviderSubscription<S> listenManual<S>(
+    ProviderBase<S> provider,
+    void Function(S? previous, S next) listener, {
+    bool fireImmediately = false,
+  }) {
+    return container.listen<S>(
+      provider,
+      listener,
+      fireImmediately: fireImmediately,
+    );
+  }
+
+  @override
+  ProviderSubscription<S> listen<S>(
+    ProviderBase<S> provider,
+    void Function(S? previous, S next) listener, {
+    bool fireImmediately = false,
+  }) {
+    return listenManual<S>(
+      provider,
+      listener,
+      fireImmediately: fireImmediately,
+    );
+  }
 
   @override
   void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) =>

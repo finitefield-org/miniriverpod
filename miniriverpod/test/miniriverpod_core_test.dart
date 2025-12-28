@@ -53,9 +53,9 @@ void main() {
 
         final c = ProviderContainer();
         // 購読開始
-        final cancel = c.listen<int>(p, (_) {});
+        final cancel = c.listen<int>(p, (_, _) {});
         // 即解除 → 遅延破棄スケジュール
-        cancel();
+        cancel.close();
 
         // まだ遅延中
         expect(disposed, 0);
@@ -67,8 +67,8 @@ void main() {
         expect(disposed, 1);
 
         // 再購読で再build
-        final cancel2 = c.listen<int>(p, (_) {});
-        cancel2();
+        final cancel2 = c.listen<int>(p, (_, _) {});
+        cancel2.close();
         expect(built, 2);
 
         c.dispose();
@@ -164,13 +164,13 @@ void main() {
       final c = ProviderContainer();
       final vals = <int?>[];
 
-      final cancel = c.listen<AsyncValue<int>>(p, (s) {
+      final cancel = c.listen<AsyncValue<int>>(p, (_, s) {
         vals.add(s.valueOrNull);
       });
 
-      // 初回: Data(0)
+      // 初期値は listen で通知されない（Riverpod互換）
       await Future<void>.delayed(const Duration(milliseconds: 1));
-      expect(vals.last, 0);
+      expect(vals, isEmpty);
 
       // emit(1)
       controllers.last.add(1);
@@ -187,7 +187,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1));
       expect(vals.last, 7);
 
-      cancel();
+      cancel.close();
       c.dispose();
     });
   });
@@ -228,19 +228,19 @@ void main() {
       final target = Provider<int>((ref) => targetVal);
       final events = <int>[];
       final parent = Provider<int>((ref) {
-        ref.listen<int>(target, events.add);
+        ref.listen<int>(target, (_, next) => events.add(next));
         return ref.watch(target);
       }, autoDispose: true, autoDisposeDelay: Duration.zero);
 
       final c = ProviderContainer();
-      final parentCancel = c.listen<int>(parent, (_) {});
+      final parentCancel = c.listen<int>(parent, (_, _) {});
       await Future<void>.delayed(Duration.zero);
-      expect(events, [0]);
+      expect(events, isEmpty);
 
       final updates = <int>[];
-      final updateCancel = c.listen<int>(target, updates.add);
+      final updateCancel = c.listen<int>(target, (_, next) => updates.add(next));
 
-      parentCancel();
+      parentCancel.close();
       await Future<void>.delayed(Duration.zero);
 
       targetVal = 1;
@@ -248,9 +248,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(updates, contains(1));
-      expect(events, [0]); // no extra event after parent disposed
+      expect(events, isEmpty); // no event after parent disposed
 
-      updateCancel();
+      updateCancel.close();
       c.dispose();
     });
   });
@@ -271,9 +271,12 @@ void main() {
 
       final c = ProviderContainer();
       final seen = <int>[];
-      final cancelCounter = c.listen<int>(counter, (v) => seen.add(v));
+      final cancelCounter = c.listen<int>(
+        counter,
+        (_, next) => seen.add(next),
+      );
       final states = <String>[];
-      final cancelMut = c.listen<MutationState<int>>(mutQueue, (s) {
+      final cancelMut = c.listen<MutationState<int>>(mutQueue, (_, s) {
         states.add(s.runtimeType.toString());
       });
 
@@ -285,17 +288,15 @@ void main() {
       expect(r, [1, 2, 3]);
       expect(c.read(counter), 3);
 
-      // 観測順は 1 → 2 → 3（listen直後の初期値0を除く）
-      final valueUpdates = seen.isNotEmpty ? seen.sublist(1) : seen;
-      expect(valueUpdates, [1, 2, 3]);
+      // 観測順は 1 → 2 → 3（初期値は通知されない）
+      expect(seen, [1, 2, 3]);
 
       // すべてのイベント配送が終わるのを待つ（マイクロタスク一巡）
       await Future<void>.delayed(const Duration(milliseconds: 1));
 
       // MutationState の検証
-      // 先頭は Idle が必ず1回（listenの即時通知）
-      expect(states.first, 'IdleMutationState<int>');
-      final ms = states.skip(1).toList(); // Idle を除去
+      // 初期通知はないため Idle が最初に来るとは限らない
+      final ms = states.where((e) => e != 'IdleMutationState<int>').toList();
 
       // 少なくとも最初は Pending、最後は Success で終わるはず
       expect(ms.first.startsWith('PendingMutationState'), isTrue);
@@ -313,8 +314,8 @@ void main() {
           .length;
       expect(pendingCount, inInclusiveRange(2, 3));
 
-      cancelCounter();
-      cancelMut();
+      cancelCounter.close();
+      cancelMut.close();
       c.dispose();
     });
 
