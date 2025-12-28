@@ -385,6 +385,7 @@ final list = ref.watch(pp);
 ## autoDispose / ライフサイクル
 
 * **自動破棄**：`autoDispose: true` かつ **watcher=0** になったとき、`autoDisposeDelay` 後に破棄
+  （`read` は購読を張らないため、read だけでも同様に遅延破棄されます）
 * `ref.onDispose(cb)`：そのプロバイダの**再計算/破棄時**に呼ばれます
 * `ref.keepAlive()`：未購読でも破棄を抑止するハンドル（`KeepAliveLink`）を取得（`close()` で解除）
 
@@ -577,6 +578,7 @@ testWidgets('autoDispose demo', (tester) async {
 ### autoDispose のハマりどころ
 
 * 未購読になると **`autoDisposeDelay` 後**に破棄されます。
+  `read` は購読を張らないため、**read-only でも破棄タイマーが走ります**。
   再マウント時に**再計算が走る**ことに留意してください。
   保持したい場合は `ref.keepAlive()` を使います。
 

@@ -812,6 +812,10 @@ abstract class _Node<State> {
     }
   }
 
+  void scheduleDisposeIfNeeded(ProviderContainer c) {
+    _maybeScheduleDispose(c);
+  }
+
   // --- LIFECYCLE ---
   final List<void Function()> _disposeCallbacks = [];
 
@@ -973,6 +977,7 @@ class ProviderContainer {
   S read<S>(ProviderBase<S> provider) {
     _checkNotDisposed();
     final _Node<dynamic> n = _ensureNode(provider);
+    n.scheduleDisposeIfNeeded(this);
     return n.state as S;
   }
 
