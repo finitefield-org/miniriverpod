@@ -291,13 +291,14 @@ abstract class ConsumerStatefulWidget extends StatefulWidget {
 
 abstract class ConsumerState<T extends ConsumerStatefulWidget>
     extends State<T> {
-  late WidgetRef ref; // ← build(context) 内でこの ref を使う（Riverpod本家と同じ）
+  WidgetRef get ref => (context as ConsumerStatefulElement)._ensureRef();
 }
 
 class ConsumerStatefulElement extends StatefulElement {
   ConsumerStatefulElement(ConsumerStatefulWidget super.widget);
 
   ProviderContainer? _container;
+  WidgetRef? _ref;
 
   // key文字列 -> 解除関数
   final Map<String, ProviderSubscription<dynamic>> _cancels = {};
@@ -331,23 +332,34 @@ class ConsumerStatefulElement extends StatefulElement {
 
   @override
   void performRebuild() {
-    // ProviderScope依存を張りつつ、Containerの変化に追従
+    _ensureRef();
+
+    // 今回のbuildで参照された provider を計測するためリセット
+    _watchedThisBuild.clear();
+
+    // ← ここで「state.build(...)」は呼ばず、フレームワークに任せる
+    super.performRebuild();
+
+    // 今回のbuildで参照されなかった購読を解除
+    final toRemove = _cancels.keys
+        .where((k) => !_watchedThisBuild.contains(k))
+        .toList();
+    for (final k in toRemove) {
+      _cancels.remove(k)?.close();
+    }
+  }
+
+  WidgetRef _ensureRef() {
     final newContainer = ProviderScope.of(this);
     if (!identical(newContainer, _container)) {
-      // Containerが差し替わったら既存購読を全破棄
       for (final c in _cancels.values) {
         c.close();
       }
       _cancels.clear();
       _container = newContainer;
+      _ref = null;
     }
-
-    // 今回のbuildで参照された provider を計測するためリセット
-    _watchedThisBuild.clear();
-
-    // ref を注入（watch時に購読を張り、変更で再描画をポストフレームにスケジュール）
-    final st = state as ConsumerState;
-    st.ref = _WidgetRefImpl(
+    _ref ??= _WidgetRefImpl(
       container: _container!,
       onWatch: <S>(ProviderBase<S> provider) {
         final k = provider.key.toString();
@@ -360,17 +372,7 @@ class ConsumerStatefulElement extends StatefulElement {
         }
       },
     );
-
-    // ← ここで「state.build(...)」は呼ばず、フレームワークに任せる
-    super.performRebuild();
-
-    // 今回のbuildで参照されなかった購読を解除
-    final toRemove = _cancels.keys
-        .where((k) => !_watchedThisBuild.contains(k))
-        .toList();
-    for (final k in toRemove) {
-      _cancels.remove(k)?.close();
-    }
+    return _ref!;
   }
 }
 
