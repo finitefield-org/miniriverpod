@@ -799,6 +799,49 @@ void main() {
       c.dispose();
     });
 
+    test('emit called twice in same build keeps only last stream', () async {
+      final controllers = <StreamController<int>>[];
+      var cancels = 0;
+      final p = AsyncProvider<int>(
+        (ref) {
+          final ctrl1 = StreamController<int>(onCancel: () => cancels++);
+          final ctrl2 = StreamController<int>();
+          controllers
+            ..add(ctrl1)
+            ..add(ctrl2);
+          ref.onDispose(() {
+            unawaited(ctrl1.close());
+            unawaited(ctrl2.close());
+          });
+          ref.emit(ctrl1.stream);
+          ref.emit(ctrl2.stream);
+          return 0;
+        },
+      );
+      final c = ProviderContainer();
+      final values = <int?>[];
+      final sub = c.listen<AsyncValue<int>>(p, (_, next) {
+        values.add(next.valueOrNull);
+      });
+
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values, isEmpty);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(cancels, 1);
+
+      controllers[0].add(1);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values, isEmpty);
+
+      controllers[1].add(2);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values.last, 2);
+
+      sub.close();
+      c.dispose();
+    });
+
     test('refreshValue keepPrevious keeps refreshing until emit updates', () async {
       final controllers = <StreamController<int>>[];
       final completer = Completer<int>();
