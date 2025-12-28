@@ -694,6 +694,21 @@ void main() {
       sub.close();
       c.dispose();
     });
+
+    test('override provider is reported in didAddProvider', () {
+      final observer = _RecordingObserver();
+      final original = Provider<int>((_) => 1);
+      final override = Provider<int>((_) => 7);
+      final c = ProviderContainer(
+        observers: [observer],
+        overrides: [original.overrideWith(override)],
+      );
+
+      expect(c.read(original), 7);
+      expect(observer.adds, [7]);
+
+      c.dispose();
+    });
   });
 
   group('Ref.listen helper', () {
