@@ -198,6 +198,34 @@ void main() {
       });
     });
 
+    test('autoDispose: keepAlive during build prevents disposal until closed', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        late KeepAliveLink link;
+        final p = Provider<int>(
+          (ref) {
+            link = ref.keepAlive();
+            ref.onDispose(() => disposed++);
+            return 1;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        expect(c.read(p), 1);
+
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 0);
+
+        link.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
     test('notifier returns provider instance with correct type', () {
       final p = _CounterProvider();
       final c = ProviderContainer();
@@ -301,6 +329,33 @@ void main() {
 
       expect(c.read(b), 11);
       c.dispose();
+    });
+
+    test('overrideWith async builder preserves autoDispose settings', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        final p = AsyncProvider<int>(
+          (_) async => 1,
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+        final c = ProviderContainer(
+          overrides: [
+            p.overrideWith((ref) async {
+              ref.onDispose(() => disposed++);
+              return 2;
+            }),
+          ],
+        );
+
+        final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+        sub.close();
+
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
     });
   });
 
@@ -482,6 +537,49 @@ void main() {
       final s2 = c.read(p) as AsyncData<int>;
       expect(s2.isRefreshing, false);
       expect(s2.value, 2);
+
+      c.dispose();
+    });
+
+    test('refreshValue error keeps previous and reports providerDidFail', () async {
+      var built = 0;
+      final p = AsyncProvider<int>(
+        (_) async {
+          built++;
+          if (built == 1) return 1;
+          throw StateError('boom');
+        },
+      );
+      final observer = _RecordingObserver();
+      final c = ProviderContainer(observers: [observer]);
+
+      await c.read(p.future);
+      expect((c.read(p) as AsyncData<int>).value, 1);
+
+      await expectLater(
+        c.refreshValue(p, keepPrevious: true),
+        throwsA(isA<StateError>()),
+      );
+
+      final s = c.read(p);
+      expect(s, isA<AsyncError<int>>());
+      expect((s as AsyncError<int>).previous, 1);
+      expect(observer.fails.length, 1);
+      expect(identical(observer.fails.single.provider, p), isTrue);
+
+      c.dispose();
+    });
+
+    test('future selector completes with error from current AsyncError', () async {
+      final p = AsyncProvider<int>((_) async {
+        throw StateError('boom');
+      });
+      final c = ProviderContainer();
+
+      await expectLater(c.read(p.future), throwsA(isA<StateError>()));
+      expect(c.read(p), isA<AsyncError<int>>());
+
+      await expectLater(c.read(p.future), throwsA(isA<StateError>()));
 
       c.dispose();
     });
@@ -786,6 +884,17 @@ void main() {
       );
       expect(c.getScope(token), 'second');
       c.dispose();
+    });
+  });
+
+  group('ProviderKey args hashing', () {
+    test('Map args order does not affect key; List order does', () {
+      final p1 = _ArgsProvider({'a': 1, 'b': 2}, [1, 2]);
+      final p2 = _ArgsProvider({'b': 2, 'a': 1}, [1, 2]);
+      final p3 = _ArgsProvider({'a': 1, 'b': 2}, [2, 1]);
+
+      expect(p1.key, p2.key);
+      expect(p1.key, isNot(p3.key));
     });
   });
 
@@ -1270,6 +1379,16 @@ void main() {
 
 final class _CounterProvider extends Provider<int> {
   _CounterProvider() : super((ref) => 0);
+}
+
+final class _ArgsProvider extends Provider<int> {
+  _ArgsProvider(this._map, this._list) : super.args((_map, _list));
+
+  final Map<String, int> _map;
+  final List<int> _list;
+
+  @override
+  int build(Ref ref) => 0;
 }
 
 final class _RecordingObserver extends ProviderObserver {

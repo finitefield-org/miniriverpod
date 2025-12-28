@@ -108,7 +108,67 @@ int _hashArgs(Object? args) {
       entries.map((e) => Object.hash(_hashArgs(e.key), _hashArgs(e.value))),
     );
   }
+  if (args is Record) {
+    // Record fields are not introspectable, so only normalize positional fields.
+    // Named fields fall back to Record.hashCode (type includes names).
+    final typeName = args.runtimeType.toString();
+    if (typeName.contains('{')) {
+      return args.hashCode;
+    }
+    final positional = _recordPositionalValues(args);
+    if (positional.isEmpty) {
+      return args.hashCode;
+    }
+    return Object.hashAll(positional.map(_hashArgs));
+  }
   return args.hashCode;
+}
+
+List<Object?> _recordPositionalValues(Record record) {
+  final values = <Object?>[];
+  final dyn = record as dynamic;
+  for (var i = 1; i <= 12; i++) {
+    try {
+      values.add(_recordFieldAt(dyn, i));
+    } on NoSuchMethodError {
+      break;
+    }
+  }
+  return values;
+}
+
+Object? _recordFieldAt(dynamic record, int index) {
+  switch (index) {
+    case 1:
+      return record.$1;
+    case 2:
+      return record.$2;
+    case 3:
+      return record.$3;
+    case 4:
+      return record.$4;
+    case 5:
+      return record.$5;
+    case 6:
+      return record.$6;
+    case 7:
+      return record.$7;
+    case 8:
+      return record.$8;
+    case 9:
+      return record.$9;
+    case 10:
+      return record.$10;
+    case 11:
+      return record.$11;
+    case 12:
+      return record.$12;
+    default:
+      throw NoSuchMethodError.withInvocation(
+        record,
+        Invocation.getter(Symbol(r'$index')),
+      );
+  }
 }
 
 /// ------------------------------
@@ -250,6 +310,62 @@ extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
 
   ProviderOverride<S> overrideWithBuild(S Function(Ref ref, P notifier) builder) {
     return overrideWith((ref) => builder(ref, this));
+  }
+}
+
+extension AsyncProviderOverrideCompat<T> on AsyncProvider<T> {
+  ProviderOverride<AsyncValue<T>> overrideWith(dynamic override) {
+    if (override is ProviderBase<AsyncValue<T>>) {
+      return ProviderOverride<AsyncValue<T>>(this, override);
+    }
+    if (override is ProviderBase<AsyncValue<T>> Function()) {
+      return ProviderOverride<AsyncValue<T>>(this, override());
+    }
+    if (override is FutureOr<T> Function(Ref)) {
+      return ProviderOverride<AsyncValue<T>>(
+        this,
+        AsyncProvider<T>(
+          (ref) => override(ref),
+          autoDispose: autoDispose,
+          autoDisposeDelay: autoDisposeDelay,
+        ),
+      );
+    }
+    if (override is FutureOr<T> Function()) {
+      return ProviderOverride<AsyncValue<T>>(
+        this,
+        AsyncProvider<T>(
+          (_) => override(),
+          autoDispose: autoDispose,
+          autoDisposeDelay: autoDisposeDelay,
+        ),
+      );
+    }
+    throw ArgumentError('Unsupported override for $runtimeType');
+  }
+
+  ProviderOverride<AsyncValue<T>> overrideWithValue(AsyncValue<T> value) {
+    return ProviderOverride<AsyncValue<T>>(
+      this,
+      Provider<AsyncValue<T>>(
+        (_) => value,
+        autoDispose: autoDispose,
+        autoDisposeDelay: autoDisposeDelay,
+      ),
+    );
+  }
+
+  ProviderOverride<AsyncValue<T>> overrideWithBuild(
+    AsyncValue<T> Function(Ref ref, AsyncProvider<T> notifier) builder,
+  ) {
+    return ProviderOverride<AsyncValue<T>>(
+      this,
+      Provider<AsyncValue<T>>(
+        (ref) => builder(ref, this),
+        autoDispose: autoDispose,
+        autoDisposeDelay: autoDisposeDelay,
+      ),
+    );
   }
 }
 
