@@ -487,6 +487,47 @@ void main() {
 
       c.dispose();
     });
+
+    test('emit replaces stream and old stream events are ignored', () async {
+      final controllers = <StreamController<int>>[];
+      final p = AsyncProvider<int>(
+        (ref) {
+          final ctrl = StreamController<int>();
+          controllers.add(ctrl);
+          ref.onDispose(() => unawaited(ctrl.close()));
+          ref.emit(ctrl.stream);
+          return 0;
+        },
+      );
+      final c = ProviderContainer();
+      final values = <int?>[];
+      final sub = c.listen<AsyncValue<int>>(p, (_, next) {
+        values.add(next.valueOrNull);
+      });
+
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values, isEmpty);
+
+      controllers.last.add(1);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values.last, 1);
+
+      // Replace stream by invalidating; new controller is created.
+      c.invalidate(p, keepPrevious: true);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(controllers.length, 2);
+
+      expect(() => controllers.first.add(9), throwsA(isA<StateError>()));
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values.last, 0);
+
+      controllers.last.add(2);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(values.last, 2);
+
+      sub.close();
+      c.dispose();
+    });
   });
 
   group('onDispose buffering during build', () {
