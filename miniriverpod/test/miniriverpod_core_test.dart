@@ -1386,6 +1386,46 @@ void main() {
 
       c.dispose();
     });
+
+    test('async updates report loading/data/refreshing/error transitions', () async {
+      final observer = _UpdateObserver();
+      final completer = Completer<int>();
+      var builds = 0;
+      final p = AsyncProvider<int>((_) {
+        builds++;
+        if (builds == 1) return completer.future;
+        throw StateError('boom');
+      });
+      final c = ProviderContainer(observers: [observer]);
+      final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+
+      expect(observer.updates, isEmpty);
+
+      completer.complete(1);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.updates.length, 1);
+      final first = observer.updates[0];
+      expect(first.$1, isA<AsyncLoading<int>>());
+      expect(first.$2, isA<AsyncData<int>>());
+
+      c.invalidate(p, keepPrevious: true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.updates.length, 3);
+      final second = observer.updates[1];
+      expect(second.$1, isA<AsyncData<int>>());
+      expect(second.$2, isA<AsyncData<int>>());
+      expect((second.$2 as AsyncData<int>).isRefreshing, true);
+
+      final third = observer.updates[2];
+      expect(third.$1, isA<AsyncData<int>>());
+      expect(third.$2, isA<AsyncError<int>>());
+      expect((third.$2 as AsyncError<int>).previous, 1);
+
+      sub.close();
+      c.dispose();
+    });
   });
 
   group('ProviderContainer lifecycle', () {
@@ -1868,6 +1908,19 @@ final class _RecordingObserver extends ProviderObserver {
     StackTrace stackTrace,
   ) {
     fails.add(_FailRecord(context.provider, error, stackTrace));
+  }
+}
+
+final class _UpdateObserver extends ProviderObserver {
+  final List<(Object?, Object?)> updates = [];
+
+  @override
+  void didUpdateProvider(
+    ProviderObserverContext context,
+    Object? previousValue,
+    Object? newValue,
+  ) {
+    updates.add((previousValue, newValue));
   }
 }
 
