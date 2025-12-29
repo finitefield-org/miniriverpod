@@ -645,6 +645,39 @@ void main() {
 
       c.dispose();
     });
+
+    test('autoDispose: watcher=0 delay disposes and re-listen rebuilds', () {
+      fakeAsync((fa) {
+        var built = 0;
+        var disposed = 0;
+        final p = AsyncProvider<int>(
+          (ref) {
+            built++;
+            ref.onDispose(() => disposed++);
+            return built;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 50),
+        );
+
+        final c = ProviderContainer();
+        final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+        sub.close();
+
+        expect(disposed, 0);
+        fa.elapse(const Duration(milliseconds: 49));
+        expect(disposed, 0);
+
+        fa.elapse(const Duration(milliseconds: 2));
+        expect(disposed, 1);
+
+        final sub2 = c.listen<AsyncValue<int>>(p, (_, __) {});
+        expect(built, 2);
+
+        sub2.close();
+        c.dispose();
+      });
+    });
   });
 
   group('AsyncProvider (stream emit + strict dispose)', () {
