@@ -654,6 +654,63 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets(
+      'ProviderScope swap detaches old container subscriptions for ConsumerStatefulWidget',
+      (tester) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(home: _ValueTextStateful(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(home: _ValueTextStateful(p)),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('v=2'), findsOneWidget);
+
+    c1.invalidate(p);
+    await tester.pump();
+    expect(find.text('v=2'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(disposed1, greaterThanOrEqualTo(1));
+    expect(disposed2, greaterThanOrEqualTo(1));
+
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets('Consumer listen fireImmediately does not loop rebuilds', (
     tester,
   ) async {
@@ -951,6 +1008,38 @@ void main() {
 
     container.dispose();
   });
+
+  testWidgets(
+      'ConsumerStatefulWidget listenManual registers each subscription', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final events = <String>[];
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ListenManualTwice(
+            provider: p,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+
+    expect(events, ['0->1', '0->1']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+  });
 }
 
 class _ValueText extends ConsumerWidget {
@@ -1152,6 +1241,42 @@ class _ListenInConsumerStatefulState
         widget.provider,
         widget.onListen,
         fireImmediately: true,
+      );
+    }
+    return Text(
+      'v=${ref.watch(widget.provider)}',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _ListenManualTwice extends ConsumerStatefulWidget {
+  const _ListenManualTwice({
+    required this.provider,
+    required this.onListen,
+  });
+
+  final Provider<int> provider;
+  final void Function(int? previous, int next) onListen;
+
+  @override
+  ConsumerState<_ListenManualTwice> createState() => _ListenManualTwiceState();
+}
+
+class _ListenManualTwiceState extends ConsumerState<_ListenManualTwice> {
+  bool _listened = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_listened) {
+      _listened = true;
+      ref.listenManual<int>(
+        widget.provider,
+        widget.onListen,
+      );
+      ref.listenManual<int>(
+        widget.provider,
+        widget.onListen,
       );
     }
     return Text(
