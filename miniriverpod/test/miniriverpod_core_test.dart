@@ -44,6 +44,44 @@ void main() {
   });
 
   group('Provider (sync)', () {
+    test('sync build throws and can recover on next read', () {
+      var shouldThrow = true;
+      var builds = 0;
+      final p = Provider<int>((_) {
+        builds++;
+        if (shouldThrow) {
+          throw StateError('boom');
+        }
+        return builds;
+      });
+      final c = ProviderContainer();
+
+      expect(() => c.read(p), throwsA(isA<StateError>()));
+
+      shouldThrow = false;
+      expect(c.read(p), 2);
+
+      c.dispose();
+    });
+
+    test('invalidate keeps previous value when rebuild throws', () {
+      var shouldThrow = false;
+      final p = Provider<int>((_) {
+        if (shouldThrow) {
+          throw StateError('boom');
+        }
+        return 1;
+      });
+      final c = ProviderContainer();
+
+      expect(c.read(p), 1);
+
+      shouldThrow = true;
+      expect(() => c.invalidate(p), throwsA(isA<StateError>()));
+      expect(c.read(p), 1);
+
+      c.dispose();
+    });
     test('read / invalidate / refresh', () async {
       var built = 0;
       var disposed = 0;
@@ -1680,6 +1718,34 @@ void main() {
 
       c.dispose();
     });
+
+    test('cache is container-scoped and does not survive dispose', () {
+      const key = 'message';
+      var builds = 0;
+      final p = Provider<String>((ref) {
+        builds++;
+        final cached = ref.cache<String>(key);
+        if (cached != null) {
+          return cached;
+        }
+        ref.cacheSet<String>(key, 'v$builds');
+        return 'v$builds';
+      });
+
+      final c1 = ProviderContainer();
+      expect(c1.read(p), 'v1');
+      expect(c1.read(p), 'v1');
+
+      final c2 = ProviderContainer();
+      expect(c2.read(p), 'v2');
+
+      c1.dispose();
+      final c3 = ProviderContainer();
+      expect(c3.read(p), 'v3');
+
+      c2.dispose();
+      c3.dispose();
+    });
   });
 
   group('Scope', () {
@@ -2394,6 +2460,54 @@ void main() {
       c.dispose();
     });
 
+    test('restart clears queue with DroppedMutation and ignores cancelled', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#restartQueue);
+
+      Call<int> slowQueue() => p.mutate(token, (ref) async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        ref.state = 1;
+        return 1;
+      }, concurrency: Concurrency.queue);
+
+      Call<int> fastQueue() => p.mutate(token, (ref) async {
+        ref.state = 2;
+        return 2;
+      }, concurrency: Concurrency.queue);
+
+      Call<int> restart() => p.mutate(token, (ref) async {
+        ref.state = 3;
+        return 3;
+      }, concurrency: Concurrency.restart);
+
+      final c = ProviderContainer();
+      c.read(p);
+
+      final states = <MutationState<int>>[];
+      final sub = c.listen<MutationState<int>>(token, (_, next) {
+        states.add(next);
+      });
+
+      final f1 = c.invoke(slowQueue());
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f2 = c.invoke(fastQueue());
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f3 = c.invoke(restart());
+
+      final f2Expect = expectLater(f2, throwsA(isA<DroppedMutation>()));
+      final f1Expect = expectLater(f1, throwsA(isA<CancelledMutation>()));
+
+      expect(await f3, 3);
+      await f1Expect;
+      await f2Expect;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(states.any((s) => s is ErrorMutationState<int>), isFalse);
+
+      sub.close();
+      c.dispose();
+    });
+
     test('dropLatest: when busy, new calls are dropped', () async {
       final p = Provider<int>((ref) => 0);
       final mut = p.mutation<void>(#drop);
@@ -2648,6 +2762,59 @@ void main() {
       final second = c.read(p);
       expect(second, isA<AsyncLoading<int>>());
       expect((second as AsyncLoading<int>).previous, isNull);
+
+      c.dispose();
+    });
+  });
+
+  group('AsyncProvider sync throw on invalidate/refresh', () {
+    test('invalidate reports AsyncError with previous and didFail', () {
+      var shouldThrow = false;
+      var count = 0;
+      final p = AsyncProvider<int>((_) {
+        if (shouldThrow) {
+          throw StateError('boom');
+        }
+        return ++count;
+      });
+      final observer = _RecordingObserver();
+      final c = ProviderContainer(observers: [observer]);
+
+      expect((c.read(p) as AsyncData<int>).value, 1);
+
+      shouldThrow = true;
+      c.invalidate(p, keepPrevious: true);
+      final s = c.read(p) as AsyncError<int>;
+      expect(s.previous, 1);
+      expect(observer.fails.length, 1);
+      expect(identical(observer.fails.single.provider, p), isTrue);
+
+      c.dispose();
+    });
+
+    test('refreshValue reports AsyncError with previous and didFail', () async {
+      var shouldThrow = false;
+      var count = 0;
+      final p = AsyncProvider<int>((_) {
+        if (shouldThrow) {
+          throw StateError('boom');
+        }
+        return ++count;
+      });
+      final observer = _RecordingObserver();
+      final c = ProviderContainer(observers: [observer]);
+
+      expect((c.read(p) as AsyncData<int>).value, 1);
+
+      shouldThrow = true;
+      await expectLater(
+        c.refreshValue(p, keepPrevious: true),
+        throwsA(isA<StateError>()),
+      );
+      final s = c.read(p) as AsyncError<int>;
+      expect(s.previous, 1);
+      expect(observer.fails.length, 1);
+      expect(identical(observer.fails.single.provider, p), isTrue);
 
       c.dispose();
     });

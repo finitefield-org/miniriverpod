@@ -563,6 +563,46 @@ void main() {
     await tester.pump();
     container.dispose();
   });
+
+  testWidgets('WidgetRef scope/invalidate/refresh/refreshValue work', (
+    tester,
+  ) async {
+    final scope = Scope<String>.required('message');
+    var syncCount = 0;
+    var asyncCount = 0;
+    final syncProvider = Provider<int>((_) => ++syncCount);
+    final asyncProvider = AsyncProvider<int>((_) => ++asyncCount);
+
+    final key = GlobalKey<_RefActionHostState>();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [scope.overrideWithValue('hello')],
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: _RefActionHost(
+            key: key,
+            provider: syncProvider,
+            asyncProvider: asyncProvider,
+            scope: scope,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('scope=hello s=1 a=1'), findsOneWidget);
+
+    key.currentState!.invalidateSync();
+    expect(key.currentState!.readSync(), 2);
+
+    final refreshed = key.currentState!.refreshSync();
+    expect(refreshed, 3);
+    expect(key.currentState!.readSync(), 3);
+
+    final asyncRefreshed = await key.currentState!.refreshAsync();
+    expect(asyncRefreshed, 2);
+    expect(key.currentState!.readAsync().valueOrNull, 2);
+  });
 }
 
 class _ValueText extends ConsumerWidget {
@@ -711,6 +751,45 @@ class _ListenInConsumerWidget extends ConsumerWidget {
     }
     return Text(
       'v=${ref.watch(provider)}',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _RefActionHost extends ConsumerStatefulWidget {
+  const _RefActionHost({
+    super.key,
+    required this.provider,
+    required this.asyncProvider,
+    required this.scope,
+  });
+
+  final Provider<int> provider;
+  final AsyncProvider<int> asyncProvider;
+  final Scope<String> scope;
+
+  @override
+  ConsumerState<_RefActionHost> createState() => _RefActionHostState();
+}
+
+class _RefActionHostState extends ConsumerState<_RefActionHost> {
+  void invalidateSync() => ref.invalidate(widget.provider);
+
+  int refreshSync() => ref.refresh(widget.provider);
+
+  Future<int> refreshAsync() => ref.refreshValue(widget.asyncProvider);
+
+  int readSync() => ref.read(widget.provider);
+
+  AsyncValue<int> readAsync() => ref.read(widget.asyncProvider);
+
+  @override
+  Widget build(BuildContext context) {
+    final syncValue = ref.watch(widget.provider);
+    final asyncValue = ref.watch(widget.asyncProvider);
+    final scopeValue = ref.scope(widget.scope);
+    return Text(
+      'scope=$scopeValue s=$syncValue a=${asyncValue.valueOrNull}',
       textDirection: TextDirection.ltr,
     );
   }
