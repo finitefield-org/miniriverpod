@@ -1787,6 +1787,72 @@ void main() {
 
     container.dispose();
   });
+
+  testWidgets('WidgetRef.invoke mutation updates UI', (tester) async {
+    final provider = Provider<int>((_) => 0);
+    final token = provider.mutation<int>(#set);
+    final key = GlobalKey<_InvokeHostState>();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: _InvokeHost(
+            key: key,
+            provider: provider,
+            token: token,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('v=0'), findsOneWidget);
+
+    await key.currentState!.setTo(3);
+    await tester.pumpAndSettle();
+
+    expect(find.text('v=3'), findsOneWidget);
+  });
+
+  testWidgets('WidgetRef.invoke surfaces CancelledMutation', (tester) async {
+    final provider = Provider<int>((_) => 0);
+    final token = provider.mutation<int>(#cancel);
+    final key = GlobalKey<_InvokeHostState>();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: _InvokeHost(
+            key: key,
+            provider: provider,
+            token: token,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('v=0'), findsOneWidget);
+
+    final f1 = key.currentState!.setAfter(
+      const Duration(milliseconds: 30),
+      1,
+    );
+    final f1Expectation = expectLater(
+      f1,
+      throwsA(isA<CancelledMutation>()),
+    );
+    await tester.pump(const Duration(milliseconds: 5));
+    final f2 = key.currentState!.setAfter(
+      const Duration(milliseconds: 5),
+      2,
+    );
+
+    await tester.pump(const Duration(milliseconds: 40));
+    await f1Expectation;
+    await f2;
+    await tester.pumpAndSettle();
+
+    expect(find.text('v=2'), findsOneWidget);
+  });
 }
 
 final class _AsyncHostCase {
@@ -2344,6 +2410,50 @@ class _CountingConsumerWidget extends ConsumerWidget {
       'v=${ref.watch(provider)}',
       textDirection: TextDirection.ltr,
     );
+  }
+}
+
+class _InvokeHost extends ConsumerStatefulWidget {
+  const _InvokeHost({
+    super.key,
+    required this.provider,
+    required this.token,
+  });
+
+  final Provider<int> provider;
+  final MutationToken<int> token;
+
+  @override
+  ConsumerState<_InvokeHost> createState() => _InvokeHostState();
+}
+
+class _InvokeHostState extends ConsumerState<_InvokeHost> {
+  Future<int> setTo(int value) => ref.invoke<int>(
+        widget.provider.mutate(
+          widget.token,
+          (ref) async {
+            ref.state = value;
+            return value;
+          },
+        ),
+      );
+
+  Future<int> setAfter(Duration delay, int value) => ref.invoke<int>(
+        widget.provider.mutate(
+          widget.token,
+          (ref) async {
+            await Future<void>.delayed(delay);
+            ref.state = value;
+            return value;
+          },
+          concurrency: Concurrency.restart,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final value = ref.watch(widget.provider);
+    return Text('v=$value', textDirection: TextDirection.ltr);
   }
 }
 
