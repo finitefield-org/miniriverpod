@@ -597,6 +597,47 @@ void main() {
       });
     });
 
+    test('overrideWith uses no-arg sync builder', () {
+      var called = 0;
+      final p = Provider<int>((_) => 1);
+      final c = ProviderContainer(
+        overrides: [
+          p.overrideWith(() {
+            called++;
+            return 7;
+          }),
+        ],
+      );
+
+      expect(c.read(p), 7);
+      c.invalidate(p);
+      expect(c.read(p), 7);
+      expect(called, 2);
+
+      c.dispose();
+    });
+
+    test('overrideWith uses no-arg async builder', () async {
+      var called = 0;
+      final p = AsyncProvider<int>((_) async => 1);
+      final c = ProviderContainer(
+        overrides: [
+          p.overrideWith(() async {
+            called++;
+            return 8;
+          }),
+        ],
+      );
+
+      expect(await c.read(p.future), 8);
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(await c.read(p.future), 8);
+      expect(called, 2);
+
+      c.dispose();
+    });
+
     test('AsyncProvider overrideWithValue injects AsyncValue', () async {
       final p = AsyncProvider<int>((_) async => 1);
       final c = ProviderContainer(
