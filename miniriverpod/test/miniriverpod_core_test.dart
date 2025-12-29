@@ -369,6 +369,29 @@ void main() {
       sub.close();
       c.dispose();
     });
+
+    test('autoDisposeDelay zero disposes immediately after listen close', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        final p = Provider<int>(
+          (ref) {
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: Duration.zero,
+        );
+        final c = ProviderContainer();
+
+        final sub = c.listen<int>(p, (_, __) {});
+        sub.close();
+
+        fa.elapse(Duration.zero);
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
   });
 
   group('Dependencies', () {
@@ -385,6 +408,26 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(c.read(b), 42);
+      c.dispose();
+    });
+
+    test('read does not register dependency', () async {
+      var base = 0;
+      final a = Provider<int>((_) => base);
+      final b = Provider<int>((ref) => ref.read(a) + 1);
+      final c = ProviderContainer();
+
+      expect(c.read(b), 1);
+
+      base = 41;
+      c.invalidate(a);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(c.read(b), 1);
+
+      c.invalidate(b);
+      expect(c.read(b), 42);
+
       c.dispose();
     });
   });
@@ -469,6 +512,54 @@ void main() {
 
       c.dispose();
     });
+
+    test('notifier reads overridden provider instance', () {
+      final p = _CounterProvider();
+      final override = _CounterProvider();
+      final c = ProviderContainer(
+        overrides: [p.overrideWith(override)],
+      );
+
+      final _CounterProvider notifier = c.read(p.notifier);
+      expect(identical(notifier, override), isTrue);
+
+      c.dispose();
+    });
+
+    test('notifier uses matching override for family args only', () {
+      final p1 = _FamilyProvider(1);
+      final p2 = _FamilyProvider(2);
+      final override1 = _FamilyProvider(1);
+      final c = ProviderContainer(
+        overrides: [p1.overrideWith(override1)],
+      );
+
+      final _FamilyProvider n1 = c.read(p1.notifier);
+      final _FamilyProvider n2 = c.read(p2.notifier);
+
+      expect(identical(n1, override1), isTrue);
+      expect(identical(n2, p2), isTrue);
+
+      c.dispose();
+    });
+
+    test('AsyncProvider notifier reads overridden provider instance', () {
+      final p = _AsyncFamilyProvider(1);
+      final override = _AsyncFamilyProvider(1);
+      final c = ProviderContainer(
+        overrides: [
+          ProviderOverride<AsyncValue<int>>(
+            p,
+            override,
+          ),
+        ],
+      );
+
+      final _AsyncFamilyProvider notifier = c.read(p.notifier);
+      expect(identical(notifier, override), isTrue);
+
+      c.dispose();
+    });
   });
 
   group('AsyncProvider (future)', () {
@@ -490,6 +581,31 @@ void main() {
       expect(events.length, 2);
       expect(events.first, isNull);
       expect(events.last, isA<AsyncLoading<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('listen without fireImmediately uses loading as previous', () async {
+      final completer = Completer<int>();
+      final p = AsyncProvider<int>((_) => completer.future);
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isEmpty);
+
+      completer.complete(2);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events.length, 1);
+      expect(events.first.$1, isA<AsyncLoading<int>>());
+      expect(events.first.$2, isA<AsyncData<int>>());
+      expect((events.first.$2 as AsyncData<int>).value, 2);
 
       sub.close();
       c.dispose();
@@ -569,6 +685,87 @@ void main() {
       expect(s, isA<AsyncError<int>>());
       expect((s as AsyncError<int>).error, isA<StateError>());
 
+      c.dispose();
+    });
+
+    test('invalidate from error uses previous when available', () async {
+      var shouldFail = true;
+      final p = AsyncProvider<int>((_) async {
+        if (shouldFail) {
+          throw StateError('boom');
+        }
+        return 3;
+      });
+      final c = ProviderContainer();
+
+      c.read(p);
+      await Future<void>.delayed(Duration.zero);
+      final err = c.read(p) as AsyncError<int>;
+      expect(err.previous, isNull);
+
+      // keepPrevious=true but previous is null -> Loading(previous: null)
+      shouldFail = false;
+      c.invalidate(p, keepPrevious: true);
+      final loading = c.read(p) as AsyncLoading<int>;
+      expect(loading.previous, isNull);
+
+      await Future<void>.delayed(Duration.zero);
+      expect((c.read(p) as AsyncData<int>).value, 3);
+
+      // Force error again.
+      shouldFail = true;
+      // keepPrevious=false still carries previous if available.
+      c.invalidate(p, keepPrevious: false);
+      final loading2 = c.read(p) as AsyncLoading<int>;
+      expect(loading2.previous, 3);
+      await Future<void>.delayed(Duration.zero);
+      final err2 = c.read(p) as AsyncError<int>;
+      expect(err2.previous, 3);
+
+      c.dispose();
+    });
+
+    test('invalidate after AsyncError does not keep previous', () async {
+      var shouldFail = false;
+      var count = 0;
+      final p = AsyncProvider<int>((_) {
+        if (shouldFail) {
+          throw StateError('boom');
+        }
+        return ++count;
+      });
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      }, fireImmediately: true);
+
+      expect(events.length, 1);
+      expect(events.first.$2, isA<AsyncData<int>>());
+
+      // Transition to AsyncError with previous preserved from AsyncData.
+      shouldFail = true;
+      c.invalidate(p, keepPrevious: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(events.length, 3);
+      expect(events[1].$2, isA<AsyncData<int>>());
+      expect((events[1].$2 as AsyncData<int>).isRefreshing, true);
+      expect(events.last.$2, isA<AsyncError<int>>());
+      expect((events.last.$2 as AsyncError<int>).previous, 1);
+
+      // While in AsyncError, invalidate should not keep previous.
+      events.clear();
+      shouldFail = false;
+      c.invalidate(p, keepPrevious: true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events.length, 2);
+      expect(events.first.$2, isA<AsyncLoading<int>>());
+      expect((events.first.$2 as AsyncLoading<int>).previous, isNull);
+      expect(events.last.$2, isA<AsyncData<int>>());
+      expect((events.last.$2 as AsyncData<int>).value, 2);
+
+      sub.close();
       c.dispose();
     });
 
@@ -836,6 +1033,29 @@ void main() {
 
         link.close();
         fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
+    test('autoDisposeDelay zero disposes immediately after listen close', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        final p = AsyncProvider<int>(
+          (ref) {
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: Duration.zero,
+        );
+        final c = ProviderContainer();
+
+        final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+        sub.close();
+
+        fa.elapse(Duration.zero);
         expect(disposed, 1);
 
         c.dispose();
@@ -1158,6 +1378,29 @@ void main() {
     });
   });
 
+  group('Ref.state', () {
+    test('state write triggers dependent rebuild', () async {
+      final owner = Provider<int>((_) => 0);
+      final dep = Provider<int>((ref) => ref.watch(owner) + 1);
+      final token = owner.mutation<int>(#set);
+
+      Call<int> setTo(int value) => owner.mutate(token, (ref) async {
+        ref.state = value;
+        return value;
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(dep), 1);
+
+      await c.invoke(setTo(41));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(c.read(dep), 42);
+
+      c.dispose();
+    });
+  });
+
   group('Ref.cache', () {
     test('cacheSet stores and cache reads within container', () {
       const key = 'message';
@@ -1216,6 +1459,13 @@ void main() {
   });
 
   group('ProviderKey args hashing', () {
+    test('null args and non-null args create distinct keys', () {
+      final p1 = Provider<int>((_) => 0);
+      final p2 = _ArgsProvider(const {}, const []);
+
+      expect(p1.key, isNot(p2.key));
+    });
+
     test('Map args order does not affect key; List order does', () {
       final p1 = _ArgsProvider({'a': 1, 'b': 2}, [1, 2]);
       final p2 = _ArgsProvider({'b': 2, 'a': 1}, [1, 2]);
@@ -1246,6 +1496,28 @@ void main() {
     test('Record empty uses record hash and stays stable', () {
       final p1 = _RecordEmptyProvider(());
       final p2 = _RecordEmptyProvider(());
+
+      expect(p1.key, p2.key);
+    });
+
+    test('Record with more than 12 positional fields falls back to record hash', () {
+      final record = (
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+      );
+      final p1 = _RecordPositionalProvider(record);
+      final p2 = _RecordPositionalProvider(record);
 
       expect(p1.key, p2.key);
     });
