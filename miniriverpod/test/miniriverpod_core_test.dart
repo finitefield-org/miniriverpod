@@ -1001,6 +1001,31 @@ void main() {
       expect(p1.key, p2.key);
       expect(p1.key, isNot(p3.key));
     });
+
+    test('Record positional args hash by values', () {
+      final p1 = _RecordPositionalProvider((1, 2));
+      final p2 = _RecordPositionalProvider((1, 2));
+      final p3 = _RecordPositionalProvider((2, 1));
+
+      expect(p1.key, p2.key);
+      expect(p1.key, isNot(p3.key));
+    });
+
+    test('Record named args use record hash (order does not affect key)', () {
+      final p1 = _RecordNamedProvider((a: 1, b: 2));
+      final p2 = _RecordNamedProvider((b: 2, a: 1));
+      final p3 = _RecordNamedProvider((a: 1, b: 3));
+
+      expect(p1.key, p2.key);
+      expect(p1.key, isNot(p3.key));
+    });
+
+    test('Record empty uses record hash and stays stable', () {
+      final p1 = _RecordEmptyProvider(());
+      final p2 = _RecordEmptyProvider(());
+
+      expect(p1.key, p2.key);
+    });
   });
 
   group('family args (node identity & overrides)', () {
@@ -1605,10 +1630,29 @@ final class _CounterProvider extends Provider<int> {
 }
 
 final class _ArgsProvider extends Provider<int> {
-  _ArgsProvider(this._map, this._list) : super.args((_map, _list));
+  _ArgsProvider(Map<String, int> map, List<int> list)
+      : super.args((map, list));
 
-  final Map<String, int> _map;
-  final List<int> _list;
+  @override
+  int build(Ref ref) => 0;
+}
+
+final class _RecordPositionalProvider extends Provider<int> {
+  _RecordPositionalProvider(Record args) : super.args(args);
+
+  @override
+  int build(Ref ref) => 0;
+}
+
+final class _RecordNamedProvider extends Provider<int> {
+  _RecordNamedProvider(Record args) : super.args(args);
+
+  @override
+  int build(Ref ref) => 0;
+}
+
+final class _RecordEmptyProvider extends Provider<int> {
+  _RecordEmptyProvider(Record args) : super.args(args);
 
   @override
   int build(Ref ref) => 0;
