@@ -73,7 +73,7 @@ class _ProviderScopeState extends State<ProviderScope> {
 
   @override
   void dispose() {
-    // ProviderScope が内部で作ったコンテナだけ自動破棄
+    // 外部 container は呼び出し側が管理するため、内部生成のみ破棄する。
     if (_ownsContainer) {
       _container.dispose();
     }
