@@ -309,6 +309,73 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets('Consumer listen fireImmediately does not loop rebuilds', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 1);
+    var buildCount = 0;
+    var listened = false;
+    final events = <String>[];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              buildCount++;
+              if (!listened) {
+                listened = true;
+                ref.listen<int>(
+                  p,
+                  (prev, next) => events.add('$prev->$next'),
+                  fireImmediately: true,
+                );
+              }
+              return Text(
+                'v=${ref.watch(p)}',
+                textDirection: TextDirection.ltr,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(buildCount, 1);
+    expect(events, ['null->1']);
+
+    await tester.pump();
+    expect(buildCount, 1);
+  });
+
+  testWidgets('ConsumerWidget listen fireImmediately does not loop rebuilds', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 1);
+    var buildCount = 0;
+    final listened = ValueNotifier<bool>(false);
+    final events = <String>[];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: _ListenInConsumerWidget(
+            provider: p,
+            listened: listened,
+            onBuild: () => buildCount++,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    expect(buildCount, 1);
+    expect(events, ['null->1']);
+
+    await tester.pump();
+    expect(buildCount, 1);
+  });
+
   testWidgets('ConsumerWidget unsubscribes when condition changes', (
     tester,
   ) async {
@@ -557,6 +624,37 @@ class _ListenPersistentState extends ConsumerState<_ListenPersistent> {
       ref.listenManual<int>(widget.provider, widget.onListenManual);
     }
     return const SizedBox();
+  }
+}
+
+class _ListenInConsumerWidget extends ConsumerWidget {
+  const _ListenInConsumerWidget({
+    required this.provider,
+    required this.listened,
+    required this.onBuild,
+    required this.onListen,
+  });
+
+  final Provider<int> provider;
+  final ValueNotifier<bool> listened;
+  final void Function() onBuild;
+  final void Function(int? previous, int next) onListen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    onBuild();
+    if (!listened.value) {
+      listened.value = true;
+      ref.listen<int>(
+        provider,
+        onListen,
+        fireImmediately: true,
+      );
+    }
+    return Text(
+      'v=${ref.watch(provider)}',
+      textDirection: TextDirection.ltr,
+    );
   }
 }
 
