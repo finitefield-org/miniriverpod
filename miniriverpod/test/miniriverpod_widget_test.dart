@@ -494,6 +494,55 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets(
+      'WidgetRef listen without fireImmediately stays silent after AsyncData',
+      (tester) async {
+    var value = 0;
+    final p = AsyncProvider<int>((_) => value);
+    final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+    final listened = ValueNotifier<bool>(false);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              if (!listened.value) {
+                listened.value = true;
+                ref.listen<AsyncValue<int>>(p, (prev, next) {
+                  events.add((prev, next));
+                });
+              }
+              final state = ref.watch(p);
+              return Text(
+                'v=${state.valueOrNull}',
+                textDirection: TextDirection.ltr,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('v=0'), findsOneWidget);
+    expect(events, isEmpty);
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+    await tester.pump();
+
+    expect(events.length, 2);
+    expect(events.first.$1, isA<AsyncData<int>>());
+    expect((events.first.$2 as AsyncData<int>).isRefreshing, true);
+    expect(events.last.$1, isA<AsyncData<int>>());
+    expect((events.last.$2 as AsyncData<int>).value, 1);
+
+    container.dispose();
+  });
+
   testWidgets('ProviderScope switches container and updates subscriptions', (
     tester,
   ) async {
