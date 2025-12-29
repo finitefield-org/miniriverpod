@@ -122,7 +122,7 @@ class Consumer extends StatefulWidget {
 }
 
 class _ConsumerState extends State<Consumer> {
-  late ProviderContainer _container;
+  ProviderContainer? _container;
 
   // key文字列 -> 解除関数
   final Map<String, ProviderSubscription<dynamic>> _cancels = {};
@@ -148,7 +148,14 @@ class _ConsumerState extends State<Consumer> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _container = ProviderScope.of(context);
+    final next = ProviderScope.of(context);
+    if (!identical(_container, next)) {
+      for (final c in _cancels.values) {
+        c.close();
+      }
+      _cancels.clear();
+      _container = next;
+    }
   }
 
   @override
@@ -163,15 +170,17 @@ class _ConsumerState extends State<Consumer> {
   @override
   Widget build(BuildContext context) {
     _watchedThisBuild.clear();
+    final container = _container ?? ProviderScope.of(context);
+    _container = container;
 
     final ref = _WidgetRefImpl(
-      container: _container,
+      container: container,
       onWatch: <S>(ProviderBase<S> provider) {
         final k = provider.key.toString();
         _watchedThisBuild.add(k);
         if (!_cancels.containsKey(k)) {
           // 現在値の即時通知が来ても、再描画は次フレームに延ばす
-          final cancel = _container.listen<S>(provider, (_, _) {
+          final cancel = container.listen<S>(provider, (_, _) {
             if (!mounted) return;
             _markNeedsBuildSafely();
           });
@@ -242,9 +251,22 @@ class ConsumerWidgetElement extends ComponentElement {
   }
 
   @override
+  void update(covariant ConsumerWidget newWidget) {
+    super.update(newWidget);
+    markNeedsBuild();
+  }
+
+  @override
   Widget build() {
     // Inherited を取得（依存関係を張るため build 内で取得）
-    _container ??= ProviderScope.of(this);
+    final next = ProviderScope.of(this);
+    if (!identical(_container, next)) {
+      for (final c in _cancels.values) {
+        c.close();
+      }
+      _cancels.clear();
+      _container = next;
+    }
 
     _watchedThisBuild.clear();
 
@@ -328,6 +350,12 @@ class ConsumerStatefulElement extends StatefulElement {
     }
     _cancels.clear();
     super.unmount();
+  }
+
+  @override
+  void update(covariant ConsumerStatefulWidget newWidget) {
+    super.update(newWidget);
+    markNeedsBuild();
   }
 
   @override

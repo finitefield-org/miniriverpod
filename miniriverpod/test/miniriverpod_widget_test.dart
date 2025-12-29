@@ -107,4 +107,241 @@ void main() {
     container.dispose();
     expect(disposed, 1);
   });
+
+  testWidgets('ProviderScope switches container and updates subscriptions', (
+    tester,
+  ) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed1, 0);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, 1);
+    expect(disposed2, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
+  testWidgets('ConsumerWidget unsubscribes when condition changes', (
+    tester,
+  ) async {
+    var disposedA = 0;
+    var disposedB = 0;
+    final a = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposedA++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final b = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposedB++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ConditionalConsumerWidget(useA: true, a: a, b: b),
+        ),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ConditionalConsumerWidget(useA: false, a: a, b: b),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposedA, 1);
+    expect(disposedB, 0);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ConditionalConsumerWidget(useA: true, a: a, b: b),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposedB, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+  });
+
+  testWidgets('ConsumerStatefulWidget unsubscribes when condition changes', (
+    tester,
+  ) async {
+    var disposedA = 0;
+    var disposedB = 0;
+    final a = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposedA++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final b = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposedB++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ConditionalConsumerStateful(useA: true, a: a, b: b),
+        ),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ConditionalConsumerStateful(useA: false, a: a, b: b),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposedA, 1);
+    expect(disposedB, 0);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ConditionalConsumerStateful(useA: true, a: a, b: b),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposedB, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+  });
+}
+
+class _ValueText extends ConsumerWidget {
+  const _ValueText(this.provider);
+  final Provider<int> provider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Text('v=${ref.watch(provider)}', textDirection: TextDirection.ltr);
+  }
+}
+
+class _ConditionalConsumerWidget extends ConsumerWidget {
+  const _ConditionalConsumerWidget({
+    required this.useA,
+    required this.a,
+    required this.b,
+  });
+
+  final bool useA;
+  final Provider<int> a;
+  final Provider<int> b;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final value = useA ? ref.watch(a) : ref.watch(b);
+    return Text('v=$value', textDirection: TextDirection.ltr);
+  }
+}
+
+class _ConditionalConsumerStateful extends ConsumerStatefulWidget {
+  const _ConditionalConsumerStateful({
+    required this.useA,
+    required this.a,
+    required this.b,
+  });
+
+  final bool useA;
+  final Provider<int> a;
+  final Provider<int> b;
+
+  @override
+  ConsumerState<_ConditionalConsumerStateful> createState() =>
+      _ConditionalConsumerState();
+}
+
+class _ConditionalConsumerState
+    extends ConsumerState<_ConditionalConsumerStateful> {
+  @override
+  Widget build(BuildContext context) {
+    final value = widget.useA ? ref.watch(widget.a) : ref.watch(widget.b);
+    return Text('v=$value', textDirection: TextDirection.ltr);
+  }
 }
