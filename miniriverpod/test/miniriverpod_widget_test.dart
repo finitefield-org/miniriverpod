@@ -1053,6 +1053,47 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('WidgetRef actions trigger UI rebuilds', (tester) async {
+    var syncCount = 0;
+    var asyncCount = 0;
+    final syncProvider = Provider<int>((_) => ++syncCount);
+    final asyncProvider = AsyncProvider<int>((_) => ++asyncCount);
+    final scope = Scope<String>.required('scope');
+    final key = GlobalKey<_RefActionHostState>();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [scope.overrideWithValue('ok')],
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: _RefActionHost(
+            key: key,
+            provider: syncProvider,
+            asyncProvider: asyncProvider,
+            scope: scope,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('scope=ok s=1 a=1'), findsOneWidget);
+
+    key.currentState!.invalidateSync();
+    await tester.pumpAndSettle();
+    expect(find.text('scope=ok s=2 a=1'), findsOneWidget);
+
+    key.currentState!.refreshSync();
+    await tester.pumpAndSettle();
+    expect(find.text('scope=ok s=3 a=1'), findsOneWidget);
+
+    await key.currentState!.refreshAsync();
+    await tester.pumpAndSettle();
+    expect(find.text('scope=ok s=3 a=2'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('WidgetRef listenManual without fireImmediately matches listen', (
     tester,
   ) async {
