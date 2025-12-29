@@ -2150,6 +2150,43 @@ void main() {
       expect(p1.key, p2.key);
       expect(p1.key, isNot(p3.key));
     });
+
+    test('nested args hash stays stable across ordering and copies', () {
+      final nested1 = {
+        'list': [
+          {'a': 1, 'b': [2, 3]},
+          (4, 5),
+        ],
+        'map': {
+          'x': {'y': 9, 'z': [10]},
+        },
+      };
+      final nested2 = {
+        'map': {
+          'x': {'z': [10], 'y': 9},
+        },
+        'list': [
+          {'b': [2, 3], 'a': 1},
+          (4, 5),
+        ],
+      };
+      final nested3 = {
+        'list': [
+          {'a': 1, 'b': [2, 4]},
+          (4, 5),
+        ],
+        'map': {
+          'x': {'y': 9, 'z': [10]},
+        },
+      };
+
+      final p1 = _ArgsProvider(nested1, [1, 2]);
+      final p2 = _ArgsProvider(nested2, [1, 2]);
+      final p3 = _ArgsProvider(nested3, [1, 2]);
+
+      expect(p1.key, p2.key);
+      expect(p1.key, isNot(p3.key));
+    });
   });
 
   group('family args (node identity & overrides)', () {
@@ -3208,7 +3245,7 @@ final class _CounterProvider extends Provider<int> {
 }
 
 final class _ArgsProvider extends Provider<int> {
-  _ArgsProvider(Map<Object, int> map, List<int> list)
+  _ArgsProvider(Map<Object, Object?> map, List<int> list)
       : super.args((map, list));
 
   @override
