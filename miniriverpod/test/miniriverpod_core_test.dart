@@ -370,6 +370,17 @@ void main() {
       c.dispose();
     });
 
+    test('ProviderSubscription.close can be called twice safely', () {
+      final p = Provider<int>((_) => 1);
+      final c = ProviderContainer();
+      final sub = c.listen<int>(p, (_, __) {});
+
+      sub.close();
+      expect(() => sub.close(), returnsNormally);
+
+      c.dispose();
+    });
+
     test('autoDisposeDelay zero disposes immediately after listen close', () {
       fakeAsync((fa) {
         var disposed = 0;
