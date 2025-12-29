@@ -2942,8 +2942,8 @@ class _ScopeDepsWidgetState extends State<_ScopeDepsWidget> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final container = ProviderScope.of(context);
-    _ok = container is ProviderContainer;
+    ProviderScope.of(context);
+    _ok = true;
   }
 
   @override
