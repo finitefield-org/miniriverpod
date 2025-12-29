@@ -239,6 +239,43 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('ProviderScope does not notify dependents for same container', (
+    tester,
+  ) async {
+    var depsCount = 0;
+    var buildCount = 0;
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _DepsCounter(
+          onDeps: () => depsCount++,
+          onBuild: () => buildCount++,
+        ),
+      ),
+    );
+
+    expect(depsCount, 1);
+    expect(buildCount, 1);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _DepsCounter(
+          onDeps: () => depsCount++,
+          onBuild: () => buildCount++,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(buildCount, 2);
+    expect(depsCount, 1);
+
+    container.dispose();
+  });
+
   testWidgets('ProviderScope.of asserts without scope', (tester) async {
     await tester.pumpWidget(
       Builder(
@@ -1968,6 +2005,31 @@ class _CountingConsumerWidget extends ConsumerWidget {
       'v=${ref.watch(provider)}',
       textDirection: TextDirection.ltr,
     );
+  }
+}
+
+class _DepsCounter extends StatefulWidget {
+  const _DepsCounter({required this.onDeps, required this.onBuild});
+
+  final VoidCallback onDeps;
+  final VoidCallback onBuild;
+
+  @override
+  State<_DepsCounter> createState() => _DepsCounterState();
+}
+
+class _DepsCounterState extends State<_DepsCounter> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    ProviderScope.of(context);
+    widget.onDeps();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    widget.onBuild();
+    return const SizedBox();
   }
 }
 
