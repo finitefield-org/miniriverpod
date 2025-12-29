@@ -1398,6 +1398,40 @@ void main() {
 
       c.dispose();
     });
+
+    test('invalidate ignores stale future completion', () async {
+      final completers = <Completer<int>>[];
+      var builds = 0;
+      final p = AsyncProvider<int>(
+        (_) {
+          builds++;
+          final completer = Completer<int>();
+          completers.add(completer);
+          return completer.future;
+        },
+      );
+      final c = ProviderContainer();
+
+      c.read(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(builds, 1);
+
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(builds, 2);
+
+      completers[0].complete(1);
+      await Future<void>.delayed(Duration.zero);
+      final firstState = c.read(p);
+      expect(firstState, isA<AsyncLoading<int>>());
+
+      completers[1].complete(2);
+      await Future<void>.delayed(Duration.zero);
+      final finalState = c.read(p) as AsyncData<int>;
+      expect(finalState.value, 2);
+
+      c.dispose();
+    });
   });
 
   group('Ref.emit', () {
