@@ -168,6 +168,42 @@ void main() {
     expect(observer.disposeCount, 1);
   });
 
+  testWidgets('ProviderScope internal container ignores updated overrides', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 0);
+    final observer1 = _WidgetObserver();
+    final observer2 = _WidgetObserver();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [p.overrideWithValue(1)],
+        observers: [observer1],
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(observer1.adds, [1]);
+
+    // Rebuild ProviderScope with different overrides/observers.
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [p.overrideWithValue(2)],
+        observers: [observer2],
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    await tester.pump();
+
+    // Internal container is preserved; new overrides/observers are ignored.
+    expect(find.text('v=1'), findsOneWidget);
+    expect(observer1.adds, [1]);
+    expect(observer2.adds, isEmpty);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('ProviderScope.of asserts without scope', (tester) async {
     await tester.pumpWidget(
       Builder(
@@ -403,6 +439,122 @@ void main() {
     expect(find.text('v=2'), findsOneWidget);
     expect(observer1.adds, [1]);
     expect(observer2.adds, [2]);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
+  testWidgets('Consumer updates subscriptions when container swaps', (
+    tester,
+  ) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) =>
+                Text('v=${ref.watch(p)}', textDirection: TextDirection.ltr),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) =>
+                Text('v=${ref.watch(p)}', textDirection: TextDirection.ltr),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, 1);
+    expect(disposed2, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
+  testWidgets('ConsumerStatefulWidget updates subscriptions when container swaps', (
+    tester,
+  ) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(home: _ValueTextStateful(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(home: _ValueTextStateful(p)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, 1);
+    expect(disposed2, 0);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
@@ -712,6 +864,25 @@ class _ValueText extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Text('v=${ref.watch(provider)}', textDirection: TextDirection.ltr);
+  }
+}
+
+class _ValueTextStateful extends ConsumerStatefulWidget {
+  const _ValueTextStateful(this.provider);
+  final Provider<int> provider;
+
+  @override
+  ConsumerState<_ValueTextStateful> createState() =>
+      _ValueTextStatefulState();
+}
+
+class _ValueTextStatefulState extends ConsumerState<_ValueTextStateful> {
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      'v=${ref.watch(widget.provider)}',
+      textDirection: TextDirection.ltr,
+    );
   }
 }
 

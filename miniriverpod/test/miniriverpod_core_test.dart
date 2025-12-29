@@ -1667,6 +1667,53 @@ void main() {
     });
   });
 
+  group('Ref cancellation', () {
+    test('isCancelled and checkCancelled reflect restart cancellation', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<void>(#cancelRef);
+      final events = <String>[];
+
+      Call<void> slow() => p.mutate(token, (ref) async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        events.add('slow:${ref.isCancelled}');
+        try {
+          ref.checkCancelled();
+          events.add('slow-check:ok');
+        } catch (e) {
+          events.add('slow-check:${e.runtimeType}');
+          rethrow;
+        }
+      }, concurrency: Concurrency.restart);
+
+      Call<void> fast() => p.mutate(token, (ref) async {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        events.add('fast:${ref.isCancelled}');
+        ref.checkCancelled();
+        events.add('fast-check:ok');
+      }, concurrency: Concurrency.restart);
+
+      final c = ProviderContainer();
+      c.read(p);
+
+      final f1 = c.invoke(slow());
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f2 = c.invoke(fast());
+
+      await expectLater(f1, throwsA(isA<CancelledMutation>()));
+      await f2;
+
+      expect(events, contains('slow:true'));
+      expect(
+        events.any((e) => e.startsWith('slow-check:CancelledMutation')),
+        isTrue,
+      );
+      expect(events, contains('fast:false'));
+      expect(events, contains('fast-check:ok'));
+
+      c.dispose();
+    });
+  });
+
   group('onDispose buffering during build', () {
     test('sync Provider: onDispose registered before node is created', () {
       var disposed = 0;
