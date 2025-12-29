@@ -885,6 +885,31 @@ void main() {
       c.dispose();
     });
 
+    test('fireImmediately reports loading then error transition', () async {
+      final p = AsyncProvider<int>((_) async {
+        await Future<void>.delayed(Duration.zero);
+        throw StateError('boom');
+      });
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      }, fireImmediately: true);
+
+      expect(events.length, 1);
+      expect(events.first.$1, isNull);
+      expect(events.first.$2, isA<AsyncLoading<int>>());
+
+      await Future<void>.delayed(Duration.zero);
+      expect(events.length, 2);
+      expect(events.last.$1, isA<AsyncLoading<int>>());
+      expect(events.last.$2, isA<AsyncError<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
     test('refreshValue keepPrevious=true / false', () async {
       var count = 0;
       final p = AsyncProvider<int>(
@@ -2174,6 +2199,76 @@ void main() {
 
       expect(events, ['null->0']);
 
+      c.dispose();
+    });
+
+    test('fireImmediately matches ProviderContainer.listen for Provider', () async {
+      var targetVal = 0;
+      final target = Provider<int>((ref) => targetVal);
+
+      final containerEvents = <String>[];
+      final refEvents = <String>[];
+
+      final parent = Provider<int>((ref) {
+        ref.listen<int>(
+          target,
+          (prev, next) => refEvents.add('$prev->$next'),
+          fireImmediately: true,
+        );
+        return ref.watch(target);
+      }, autoDispose: true, autoDisposeDelay: Duration.zero);
+
+      final c = ProviderContainer();
+      final parentSub = c.listen<int>(parent, (_, __) {});
+      final containerSub = c.listen<int>(
+        target,
+        (prev, next) => containerEvents.add('$prev->$next'),
+        fireImmediately: true,
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      expect(refEvents, containerEvents);
+
+      parentSub.close();
+      containerSub.close();
+      c.dispose();
+    });
+
+    test('fireImmediately matches ProviderContainer.listen for AsyncProvider', () async {
+      final completer = Completer<int>();
+      final target = AsyncProvider<int>((_) => completer.future);
+
+      final containerEvents = <String>[];
+      final refEvents = <String>[];
+
+      final parent = Provider<int>((ref) {
+        ref.listen<AsyncValue<int>>(
+          target,
+          (prev, next) =>
+              refEvents.add('${prev.runtimeType}->${next.runtimeType}'),
+          fireImmediately: true,
+        );
+        return 0;
+      }, autoDispose: true, autoDisposeDelay: Duration.zero);
+
+      final c = ProviderContainer();
+      final parentSub = c.listen<int>(parent, (_, __) {});
+      final containerSub = c.listen<AsyncValue<int>>(
+        target,
+        (prev, next) =>
+            containerEvents.add('${prev.runtimeType}->${next.runtimeType}'),
+        fireImmediately: true,
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      expect(refEvents, containerEvents);
+
+      completer.complete(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(refEvents, containerEvents);
+
+      parentSub.close();
+      containerSub.close();
       c.dispose();
     });
   });
