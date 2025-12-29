@@ -878,6 +878,39 @@ void main() {
       c.dispose();
     });
 
+    test('listen without fireImmediately after AsyncData starts silent and keeps previous', () async {
+      var value = 0;
+      final p = AsyncProvider<int>((_) async => value);
+      final c = ProviderContainer();
+
+      await c.read(p.future);
+      expect((c.read(p) as AsyncData<int>).value, 0);
+
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isEmpty);
+
+      value = 1;
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events.length, 2);
+      expect(events.first.$1, isA<AsyncData<int>>());
+      expect(events.first.$2, isA<AsyncData<int>>());
+      expect((events.first.$2 as AsyncData<int>).isRefreshing, true);
+
+      expect(events.last.$1, isA<AsyncData<int>>());
+      expect(events.last.$2, isA<AsyncData<int>>());
+      expect((events.last.$2 as AsyncData<int>).value, 1);
+
+      sub.close();
+      c.dispose();
+    });
+
     test('sync build returns AsyncData and future completes immediately', () async {
       final p = AsyncProvider<int>((_) => 7);
       final c = ProviderContainer();
