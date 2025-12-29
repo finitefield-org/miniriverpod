@@ -15,7 +15,6 @@
 
 - [mini\_riverpod — Usage Guide](#mini_riverpod--usage-guide)
   - [目次](#目次)
-  - [インストール](#インストール)
   - [最初の一歩](#最初の一歩)
   - [Provider（同期）](#provider同期)
   - [AsyncProvider（非同期/Future/Stream）](#asyncprovider非同期futurestream)
@@ -27,6 +26,7 @@
     - [並行制御（Concurrency）](#並行制御concurrency)
   - [invalidate / refresh](#invalidate--refresh)
   - [family（引数付き）= サブクラス + `args`](#family引数付き-サブクラス--args)
+    - [family 相当の override（テスト/DI）](#family-相当の-overrideテストdi)
   - [Scope（DI/fallback）](#scopedifallback)
   - [autoDispose / ライフサイクル](#autodispose--ライフサイクル)
   - [Flutter 側 API](#flutter-側-api)
@@ -36,44 +36,19 @@
     - [ConsumerStatefulWidget / ConsumerState（Riverpod 互換）](#consumerstatefulwidget--consumerstateriverpod-互換)
   - [テストの書き方](#テストの書き方)
     - [純 Dart](#純-dart)
+      - [family 相当の override](#family-相当の-override)
     - [Flutter ウィジェット](#flutter-ウィジェット)
   - [移行ノート（Riverpod から）](#移行ノートriverpod-から)
   - [トラブルシュート](#トラブルシュート)
     - [「build 中の setState」例外](#build-中の-setstate例外)
     - [Mutation の例外](#mutation-の例外)
+    - [ProviderObserver の通知範囲](#providerobserver-の通知範囲)
     - [Stream の厳密破棄](#stream-の厳密破棄)
     - [autoDispose のハマりどころ](#autodispose-のハマりどころ)
   - [小さなサンプル（総合）](#小さなサンプル総合)
   - [付録：主要 API 一覧](#付録主要-api-一覧)
     - [コア](#コア)
     - [Flutter](#flutter)
-
----
-
-## インストール
-
-プロジェクトに**ローカルパッケージ**として追加する例：
-
-```yaml
-# pubspec.yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  miniriverpod:
-    path: ./miniriverpod  # あなたの配置パスに合わせて変更
-
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
-  test: ^1.24.0
-  fake_async: ^1.3.1
-```
-
-インポート：
-
-```dart
-import 'package:miniriverpod/miniriverpod.dart';
-```
 
 ---
 

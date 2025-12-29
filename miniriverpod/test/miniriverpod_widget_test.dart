@@ -1501,6 +1501,46 @@ void main() {
 
     container.dispose();
   });
+
+  testWidgets('Consumer coalesces rebuilds within a frame', (tester) async {
+    var value = 0;
+    var builds = 0;
+    final p = Provider<int>((_) => value);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              builds++;
+              return Text(
+                'v=${ref.watch(p)}',
+                textDirection: TextDirection.ltr,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(builds, 1);
+    expect(find.text('v=0'), findsOneWidget);
+
+    value = 1;
+    container.invalidate(p);
+    value = 2;
+    container.invalidate(p);
+
+    await tester.pump();
+    await tester.pump();
+
+    expect(builds, 2);
+    expect(find.text('v=2'), findsOneWidget);
+
+    container.dispose();
+  });
 }
 
 class _ValueText extends ConsumerWidget {
