@@ -389,6 +389,38 @@ void main() {
         c.dispose();
       });
     });
+
+    test('AsyncProvider overrideWithValue injects AsyncValue', () async {
+      final p = AsyncProvider<int>((_) async => 1);
+      final c = ProviderContainer(
+        overrides: [p.overrideWithValue(const AsyncData<int>(7))],
+      );
+
+      expect((c.read(p) as AsyncData<int>).value, 7);
+      await expectLater(c.read(p.future), completion(7));
+
+      c.dispose();
+    });
+
+    test('AsyncProvider overrideWithBuild uses provided builder', () async {
+      final p = AsyncProvider<int>((_) async => 1);
+      var called = 0;
+      final c = ProviderContainer(
+        overrides: [
+          p.overrideWithBuild((ref, notifier) {
+            called++;
+            expect(identical(notifier, p), isTrue);
+            return const AsyncData<int>(9);
+          }),
+        ],
+      );
+
+      expect((c.read(p) as AsyncData<int>).value, 9);
+      await expectLater(c.read(p.future), completion(9));
+      expect(called, 1);
+
+      c.dispose();
+    });
   });
 
   group('AsyncProvider (future)', () {
