@@ -1085,6 +1085,58 @@ void main() {
     container.dispose();
   });
 
+  testWidgets('Consumer listenManual persists after unmount and matches listen', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final eventsListen = <String>[];
+    final eventsManual = <String>[];
+    final listened = ValueNotifier<bool>(false);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              if (!listened.value) {
+                listened.value = true;
+                ref.listen<int>(
+                  p,
+                  (prev, next) => eventsListen.add('$prev->$next'),
+                );
+                ref.listenManual<int>(
+                  p,
+                  (prev, next) => eventsManual.add('$prev->$next'),
+                );
+              }
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+    expect(eventsListen, ['0->1']);
+    expect(eventsManual, ['0->1']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    value = 2;
+    container.invalidate(p);
+    await tester.pump();
+    expect(eventsListen, ['0->1', '1->2']);
+    expect(eventsManual, ['0->1', '1->2']);
+
+    container.dispose();
+  });
+
   testWidgets(
       'ConsumerStatefulWidget listenManual registers each subscription', (
     tester,
