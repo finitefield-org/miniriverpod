@@ -742,6 +742,34 @@ void main() {
         c.dispose();
       });
     });
+
+    test('autoDispose: keepAlive prevents disposal until link closes', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        late KeepAliveLink link;
+        final p = AsyncProvider<int>(
+          (ref) {
+            link = ref.keepAlive();
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        expect(c.read(p), isA<AsyncData<int>>());
+
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 0);
+
+        link.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
   });
 
   group('AsyncProvider (stream emit + strict dispose)', () {
