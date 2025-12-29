@@ -710,6 +710,38 @@ void main() {
         c.dispose();
       });
     });
+
+    test('autoDispose: read only schedules delayed dispose', () {
+      fakeAsync((fa) {
+        var built = 0;
+        var disposed = 0;
+        final p = AsyncProvider<int>(
+          (ref) {
+            built++;
+            ref.onDispose(() => disposed++);
+            return 0;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        expect(c.read(p), isA<AsyncData<int>>());
+        expect(built, 1);
+        expect(disposed, 0);
+
+        fa.elapse(const Duration(milliseconds: 9));
+        expect(disposed, 0);
+
+        fa.elapse(const Duration(milliseconds: 2));
+        expect(disposed, 1);
+
+        expect(c.read(p), isA<AsyncData<int>>());
+        expect(built, 2);
+
+        c.dispose();
+      });
+    });
   });
 
   group('AsyncProvider (stream emit + strict dispose)', () {
