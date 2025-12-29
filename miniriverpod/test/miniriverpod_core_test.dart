@@ -1196,6 +1196,41 @@ void main() {
       c.dispose();
     });
 
+    test('emit continues after error (cancelOnError=false)', () async {
+      final ctrl = StreamController<int>();
+      final p = AsyncProvider<int>(
+        (ref) {
+          ref.emit(ctrl.stream);
+          return 0;
+        },
+      );
+      final c = ProviderContainer();
+      final values = <int?>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (_, next) {
+        values.add(next.valueOrNull);
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      expect(values, isEmpty);
+
+      ctrl.add(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(values.last, 1);
+
+      ctrl.addError(StateError('boom'));
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(p), isA<AsyncError<int>>());
+
+      ctrl.add(2);
+      await Future<void>.delayed(Duration.zero);
+      expect(values.last, 2);
+
+      sub.close();
+      await ctrl.close();
+      c.dispose();
+    });
+
     test('invalidate keepPrevious=false returns to loading', () async {
       final controllers = <StreamController<int>>[];
       final completer = Completer<int>();
