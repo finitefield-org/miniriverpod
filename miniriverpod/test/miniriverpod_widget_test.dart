@@ -1,9 +1,140 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:miniriverpod/miniriverpod.dart';
 
+typedef AsyncHostBuilder = Widget Function(
+  AsyncProvider<int> provider,
+  VoidCallback onBuild,
+);
+
+String _describeAsync(AsyncValue<int> value) {
+  switch (value) {
+    case AsyncLoading<int>(:final previous):
+      return 'loading:${previous ?? "null"}';
+    case AsyncData<int>(:final value, :final isRefreshing):
+      return isRefreshing ? 'data:$value:refreshing' : 'data:$value:idle';
+    case AsyncError<int>(:final error):
+      return 'error:${error.runtimeType}';
+  }
+}
+
+final List<_AsyncHostCase> _asyncHostCases = [
+  _AsyncHostCase(
+    'Consumer',
+    (provider, onBuild) => Consumer(
+      builder: (context, ref) {
+        onBuild();
+        final value = ref.watch(provider);
+        return Text(
+          _describeAsync(value),
+          textDirection: TextDirection.ltr,
+        );
+      },
+    ),
+  ),
+  _AsyncHostCase(
+    'ConsumerWidget',
+    (provider, onBuild) =>
+        _AsyncTextConsumerWidget(provider: provider, onBuild: onBuild),
+  ),
+  _AsyncHostCase(
+    'ConsumerStatefulWidget',
+    (provider, onBuild) => _AsyncTextConsumerStatefulWidget(
+      provider: provider,
+      onBuild: onBuild,
+    ),
+  ),
+];
+
 void main() {
+  for (final host in _asyncHostCases) {
+    testWidgets('${host.name} watches AsyncProvider loading -> data', (
+      tester,
+    ) async {
+      final completer = Completer<int>();
+      final provider = AsyncProvider<int>((_) => completer.future);
+      var builds = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(home: host.build(provider, () => builds++)),
+        ),
+      );
+      expect(find.text('loading:null'), findsOneWidget);
+      expect(builds, 1);
+
+      completer.complete(1);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('data:1:idle'), findsOneWidget);
+      expect(builds, 2);
+    });
+
+    testWidgets('${host.name} watches AsyncProvider loading -> error', (
+      tester,
+    ) async {
+      final completer = Completer<int>();
+      final provider = AsyncProvider<int>((_) => completer.future);
+      var builds = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(home: host.build(provider, () => builds++)),
+        ),
+      );
+      expect(find.text('loading:null'), findsOneWidget);
+      expect(builds, 1);
+
+      completer.completeError(StateError('boom'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('error:StateError'), findsOneWidget);
+      expect(builds, 2);
+    });
+
+    testWidgets('${host.name} watches AsyncProvider refreshing updates', (
+      tester,
+    ) async {
+      final container = ProviderContainer();
+      final completer = Completer<int>();
+      var asyncBuilds = 0;
+      final provider = AsyncProvider<int>((_) {
+        asyncBuilds++;
+        if (asyncBuilds == 1) return 1;
+        return completer.future;
+      });
+      var builds = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          container: container,
+          child: MaterialApp(home: host.build(provider, () => builds++)),
+        ),
+      );
+      expect(find.text('data:1:idle'), findsOneWidget);
+      expect(builds, 1);
+
+      container.invalidate(provider);
+      await tester.pumpAndSettle();
+
+      expect(find.text('data:1:refreshing'), findsOneWidget);
+      expect(builds, 2);
+
+      completer.complete(2);
+      await tester.pumpAndSettle();
+
+      expect(find.text('data:2:idle'), findsOneWidget);
+      expect(builds, 3);
+
+      container.dispose();
+    });
+  }
+
   testWidgets('Consumer rebuilds; autoDispose on unmount with delay', (
     tester,
   ) async {
@@ -1656,6 +1787,59 @@ void main() {
 
     container.dispose();
   });
+}
+
+final class _AsyncHostCase {
+  const _AsyncHostCase(this.name, this.build);
+  final String name;
+  final AsyncHostBuilder build;
+}
+
+class _AsyncTextConsumerWidget extends ConsumerWidget {
+  const _AsyncTextConsumerWidget({
+    required this.provider,
+    required this.onBuild,
+  });
+
+  final AsyncProvider<int> provider;
+  final VoidCallback onBuild;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    onBuild();
+    final value = ref.watch(provider);
+    return Text(
+      _describeAsync(value),
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _AsyncTextConsumerStatefulWidget extends ConsumerStatefulWidget {
+  const _AsyncTextConsumerStatefulWidget({
+    required this.provider,
+    required this.onBuild,
+  });
+
+  final AsyncProvider<int> provider;
+  final VoidCallback onBuild;
+
+  @override
+  ConsumerState<_AsyncTextConsumerStatefulWidget> createState() =>
+      _AsyncTextConsumerStatefulWidgetState();
+}
+
+class _AsyncTextConsumerStatefulWidgetState
+    extends ConsumerState<_AsyncTextConsumerStatefulWidget> {
+  @override
+  Widget build(BuildContext context) {
+    widget.onBuild();
+    final value = ref.watch(widget.provider);
+    return Text(
+      _describeAsync(value),
+      textDirection: TextDirection.ltr,
+    );
+  }
 }
 
 class _ValueText extends ConsumerWidget {

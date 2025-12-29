@@ -459,7 +459,7 @@ void main() {
     test('ProviderSubscription.close can be called twice safely', () {
       final p = Provider<int>((_) => 1);
       final c = ProviderContainer();
-      final sub = c.listen<int>(p, (_, __) {});
+      final sub = c.listen<int>(p, (prev, next) {});
 
       sub.close();
       expect(() => sub.close(), returnsNormally);
@@ -480,7 +480,7 @@ void main() {
         );
         final c = ProviderContainer();
 
-        final sub = c.listen<int>(p, (_, __) {});
+        final sub = c.listen<int>(p, (prev, next) {});
         sub.close();
 
         fa.elapse(Duration.zero);
@@ -587,7 +587,7 @@ void main() {
           ],
         );
 
-        final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+        final sub = c.listen<AsyncValue<int>>(p, (prev, next) {});
         sub.close();
 
         fa.elapse(const Duration(milliseconds: 11));
@@ -652,7 +652,7 @@ void main() {
         expect(c.read(p), 7);
         expect(called, 1);
 
-        final sub = c.listen<int>(p, (_, __) {});
+        final sub = c.listen<int>(p, (prev, next) {});
         sub.close();
         fa.elapse(const Duration(milliseconds: 11));
         expect(disposed, 1);
@@ -1231,7 +1231,7 @@ void main() {
         );
 
         final c = ProviderContainer();
-        final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+        final sub = c.listen<AsyncValue<int>>(p, (prev, next) {});
         sub.close();
 
         expect(disposed, 0);
@@ -1241,7 +1241,7 @@ void main() {
         fa.elapse(const Duration(milliseconds: 2));
         expect(disposed, 1);
 
-        final sub2 = c.listen<AsyncValue<int>>(p, (_, __) {});
+        final sub2 = c.listen<AsyncValue<int>>(p, (prev, next) {});
         expect(built, 2);
 
         sub2.close();
@@ -1322,7 +1322,7 @@ void main() {
         );
         final c = ProviderContainer();
 
-        final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+        final sub = c.listen<AsyncValue<int>>(p, (prev, next) {});
         sub.close();
 
         fa.elapse(Duration.zero);
@@ -1893,7 +1893,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(
         updates.any(
-          (e) => e is AsyncData<int> && (e as AsyncData<int>).value == 1,
+          (e) => e is AsyncData<int> && e.value == 1,
         ),
         isTrue,
       );
@@ -2205,7 +2205,7 @@ void main() {
         final token = p.mutation<int>(#disposeToken);
         final c = ProviderContainer(observers: [observer]);
 
-        final sub = c.listen<MutationState<int>>(token, (_, __) {});
+        final sub = c.listen<MutationState<int>>(token, (prev, next) {});
         expect(observer.adds.length, 1);
 
         sub.close();
@@ -2338,7 +2338,7 @@ void main() {
         throw StateError('boom');
       });
       final c = ProviderContainer(observers: [observer]);
-      final sub = c.listen<AsyncValue<int>>(p, (_, __) {});
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {});
 
       expect(observer.updates, isEmpty);
 
@@ -2403,7 +2403,7 @@ void main() {
       c.dispose();
 
       expect(() => c.read(p), throwsA(isA<StateError>()));
-      expect(() => c.listen<int>(p, (_, __) {}), throwsA(isA<StateError>()));
+      expect(() => c.listen<int>(p, (prev, next) {}), throwsA(isA<StateError>()));
       expect(() => c.invalidate(p), throwsA(isA<StateError>()));
       expect(() => c.refresh(p), throwsA(isA<StateError>()));
     });
@@ -2421,7 +2421,7 @@ void main() {
         );
 
         final c = ProviderContainer();
-        final sub = c.listen<int>(p, (_, __) {});
+        final sub = c.listen<int>(p, (prev, next) {});
         sub.close();
 
         c.dispose();
@@ -2453,7 +2453,7 @@ void main() {
       Call<int> pending() => owner.mutate(token, (_) async => completer.future);
 
       final c = ProviderContainer();
-      c.listen<AsyncValue<int>>(p, (_, __) {});
+      c.listen<AsyncValue<int>>(p, (prev, next) {});
       await Future<void>.delayed(Duration.zero);
 
       final f = c.invoke(pending());
@@ -2545,7 +2545,7 @@ void main() {
       }, autoDispose: true, autoDisposeDelay: Duration.zero);
 
       final c = ProviderContainer();
-      final parentSub = c.listen<int>(parent, (_, __) {});
+      final parentSub = c.listen<int>(parent, (prev, next) {});
       final containerSub = c.listen<int>(
         target,
         (prev, next) => containerEvents.add('$prev->$next'),
@@ -2578,7 +2578,7 @@ void main() {
       }, autoDispose: true, autoDisposeDelay: Duration.zero);
 
       final c = ProviderContainer();
-      final parentSub = c.listen<int>(parent, (_, __) {});
+      final parentSub = c.listen<int>(parent, (prev, next) {});
       final containerSub = c.listen<AsyncValue<int>>(
         target,
         (prev, next) =>
@@ -2821,7 +2821,7 @@ void main() {
         final token = p.mutation<int>(#autoDispose);
         final c = ProviderContainer();
 
-        final sub = c.listen<MutationState<int>>(token, (_, __) {});
+        final sub = c.listen<MutationState<int>>(token, (prev, next) {});
         c.invoke(p.mutate(token, (_) async => 1));
         fa.flushMicrotasks();
 
@@ -2865,7 +2865,7 @@ void main() {
       final p = Provider<int>((_) => 0);
       final token = p.mutation<int>(#state);
       final c = ProviderContainer();
-      final sub = c.listen<MutationState<int>>(token, (_, __) {});
+      final sub = c.listen<MutationState<int>>(token, (prev, next) {});
 
       expect(c.read(token), isA<IdleMutationState<int>>());
 
@@ -3142,28 +3142,28 @@ final class _ArgsProvider extends Provider<int> {
 }
 
 final class _RecordPositionalProvider extends Provider<int> {
-  _RecordPositionalProvider(Record args) : super.args(args);
+  _RecordPositionalProvider(super.args) : super.args();
 
   @override
   int build(Ref ref) => 0;
 }
 
 final class _RecordNamedProvider extends Provider<int> {
-  _RecordNamedProvider(Record args) : super.args(args);
+  _RecordNamedProvider(super.args) : super.args();
 
   @override
   int build(Ref ref) => 0;
 }
 
 final class _RecordEmptyProvider extends Provider<int> {
-  _RecordEmptyProvider(Record args) : super.args(args);
+  _RecordEmptyProvider(super.args) : super.args();
 
   @override
   int build(Ref ref) => 0;
 }
 
 final class _RecordMixedProvider extends Provider<int> {
-  _RecordMixedProvider(Record args) : super.args(args);
+  _RecordMixedProvider(super.args) : super.args();
 
   @override
   int build(Ref ref) => 0;
