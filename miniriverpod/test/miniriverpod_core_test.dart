@@ -866,6 +866,25 @@ void main() {
       c.dispose();
     });
 
+    test('listen fireImmediately reports initial AsyncError', () async {
+      final p = AsyncProvider<int>((_) {
+        throw StateError('boom');
+      });
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      }, fireImmediately: true);
+
+      expect(events.length, 1);
+      expect(events.first.$1, isNull);
+      expect(events.first.$2, isA<AsyncError<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
     test('refreshValue keepPrevious=true / false', () async {
       var count = 0;
       final p = AsyncProvider<int>(
