@@ -1332,6 +1332,121 @@ void main() {
     container.dispose();
   });
 
+  testWidgets(
+      'ConsumerWidget listenManual stays on old container after swap', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final events = <String>[];
+    final listened = ValueNotifier<bool>(false);
+    final c1 = ProviderContainer();
+    final c2 = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(
+          home: _ManualListenConsumerWidget(
+            provider: p,
+            listened: listened,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    c1.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1']);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(
+          home: _ManualListenConsumerWidget(
+            provider: p,
+            listened: listened,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    value = 2;
+    c2.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1']);
+
+    value = 3;
+    c1.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1', '1->3']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
+  testWidgets(
+      'ConsumerStatefulWidget listenManual stays on old container after swap', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final events = <String>[];
+    final c1 = ProviderContainer();
+    final c2 = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(
+          home: _ManualListenConsumerStateful(
+            provider: p,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    c1.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1']);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(
+          home: _ManualListenConsumerStateful(
+            provider: p,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    value = 2;
+    c2.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1']);
+
+    value = 3;
+    c1.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1', '1->3']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets('ProviderScope rebuilds subscriptions when container swaps', (
     tester,
   ) async {

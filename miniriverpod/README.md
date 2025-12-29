@@ -237,7 +237,9 @@ class RenameButton extends ConsumerWidget {
 * `dropLatest`：**実行中は新規を即ドロップ**。呼び出し側に `DroppedMutation` を投げる
 
 > いずれも `ref.invoke(...)` 側で `try/catch` して握りつぶす・通知する等を選べます。
-> `ProviderContainer.dispose()` は実行中の mutation をキャンセルせず、**破棄後も Future は完了**します。
+> `ProviderContainer.dispose()` は実行中の mutation を**停止**しませんが、
+> 破棄後に完了した `queue / restart / dropLatest` は `CancelledMutation` 扱いになります。
+> `concurrent` は完了します。
 
 ---
 
@@ -246,7 +248,8 @@ class RenameButton extends ConsumerWidget {
 * `ref.invalidate(provider, keepPrevious: true/false)`
 
   * **同期**/非同期どちらでも可
-  * 非同期の場合、`keepPrevious: true` なら `AsyncData(isRefreshing: true)` に遷移します
+* 非同期の場合、`keepPrevious: true` かつ **前回値があるとき**は
+  `AsyncData(isRefreshing: true)` に遷移します（前回値がない場合は `AsyncLoading`）。
 * `ref.refresh(provider)`（同期用：即再計算して値を返す）
 * `await ref.refreshValue(asyncProvider, keepPrevious: true/false)`（非同期用：完了時の値を返す）
 
