@@ -543,6 +543,69 @@ void main() {
     container.dispose();
   });
 
+  testWidgets('WidgetRef watch on future selector updates UI', (tester) async {
+    final completers = <Completer<int>>[];
+    final p = AsyncProvider<int>((_) {
+      final completer = Completer<int>();
+      completers.add(completer);
+      return completer.future;
+    });
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              final future = ref.watch(p.future);
+              return FutureBuilder<int>(
+                future: future,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return const Text(
+                      'error',
+                      textDirection: TextDirection.ltr,
+                    );
+                  }
+                  if (!snapshot.hasData) {
+                    return const Text(
+                      'loading',
+                      textDirection: TextDirection.ltr,
+                    );
+                  }
+                  return Text(
+                    'data=${snapshot.data}',
+                    textDirection: TextDirection.ltr,
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('loading'), findsOneWidget);
+
+    completers.first.complete(1);
+    await tester.pumpAndSettle();
+    expect(find.text('data=1'), findsOneWidget);
+
+    container.invalidate(p);
+    await tester.pumpAndSettle();
+    expect(find.text('data=1'), findsOneWidget);
+
+    completers.last.complete(2);
+    await tester.pumpAndSettle();
+    expect(find.text('data=2'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+    await tester.pump();
+  });
+
   testWidgets('ProviderScope switches container and updates subscriptions', (
     tester,
   ) async {
