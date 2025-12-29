@@ -1835,6 +1835,21 @@ void main() {
 
       c.dispose();
     });
+
+    test('mounted turns false when container disposes', () {
+      Ref? captured;
+      final p = Provider<int>((ref) {
+        captured ??= ref;
+        return 1;
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(p), 1);
+      expect(captured?.mounted, true);
+
+      c.dispose();
+      expect(captured?.mounted, false);
+    });
   });
 
   group('Ref.state', () {
