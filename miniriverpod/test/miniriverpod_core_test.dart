@@ -1384,6 +1384,41 @@ void main() {
       c.dispose();
     });
 
+    test('emit can rebind after stream closes', () async {
+      final p = AsyncProvider<int>((_) => 0);
+      final token = p.mutation<void>(#reemit);
+      final c = ProviderContainer();
+      final values = <int?>[];
+
+      c.read(p);
+      final sub = c.listen<AsyncValue<int>>(p, (_, next) {
+        values.add(next.valueOrNull);
+      });
+
+      Call<void> reemit() => p.mutate(token, (ref) async {
+        final ctrl1 = StreamController<int>();
+        ref.emit(ctrl1.stream);
+        ctrl1.add(1);
+        await ctrl1.close();
+        await Future<void>.delayed(Duration.zero);
+
+        final ctrl2 = StreamController<int>();
+        ref.emit(ctrl2.stream);
+        ctrl2.add(2);
+        await ctrl2.close();
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      await c.invoke(reemit());
+      await Future<void>.delayed(Duration.zero);
+
+      expect(values.contains(1), isTrue);
+      expect(values.last, 2);
+
+      sub.close();
+      c.dispose();
+    });
+
     test('emit error keeps previous data', () async {
       final ctrl = StreamController<int>();
       final p = AsyncProvider<int>(
