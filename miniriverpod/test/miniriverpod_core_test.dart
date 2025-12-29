@@ -716,6 +716,30 @@ void main() {
       c.dispose();
     });
 
+    test('listen fireImmediately uses null previous for AsyncProvider', () async {
+      final completer = Completer<int>();
+      final p = AsyncProvider<int>((_) => completer.future);
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      }, fireImmediately: true);
+
+      expect(events.length, 1);
+      expect(events.first.$1, isNull);
+      expect(events.first.$2, isA<AsyncLoading<int>>());
+
+      completer.complete(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(events.length, 2);
+      expect(events.last.$1, isA<AsyncLoading<int>>());
+      expect(events.last.$2, isA<AsyncData<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
     test('listen without fireImmediately uses loading as previous', () async {
       final completer = Completer<int>();
       final p = AsyncProvider<int>((_) => completer.future);
@@ -2627,6 +2651,31 @@ void main() {
       expect(events.length, 2);
       expect(events.first, isNull);
       expect(events.last, isA<IdleMutationState<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('listen fireImmediately uses null previous for MutationToken', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#fire);
+      final c = ProviderContainer();
+      final events = <(MutationState<int>?, MutationState<int>)>[];
+
+      final sub = c.listen<MutationState<int>>(token, (prev, next) {
+        events.add((prev, next));
+      }, fireImmediately: true);
+
+      expect(events.length, 1);
+      expect(events.first.$1, isNull);
+      expect(events.first.$2, isA<IdleMutationState<int>>());
+
+      final call = p.mutate(token, (_) async => 1);
+      await c.invoke(call);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events.any((e) => e.$2 is PendingMutationState<int>), isTrue);
+      expect(events.any((e) => e.$2 is SuccessMutationState<int>), isTrue);
 
       sub.close();
       c.dispose();
