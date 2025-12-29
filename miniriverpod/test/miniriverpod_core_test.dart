@@ -786,6 +786,58 @@ void main() {
 
       c.dispose();
     });
+
+    test('overrideWithValue preserves autoDispose (sync)', () {
+      fakeAsync((fa) {
+        final observer = _RecordingObserver();
+        final p = Provider<int>(
+          (_) => 1,
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+        final c = ProviderContainer(
+          observers: [observer],
+          overrides: [p.overrideWithValue(2)],
+        );
+
+        final sub = c.listen<int>(p, (prev, next) {});
+        sub.close();
+
+        fa.elapse(const Duration(milliseconds: 9));
+        expect(observer.disposeCount, 0);
+
+        fa.elapse(const Duration(milliseconds: 2));
+        expect(observer.disposeCount, 1);
+
+        c.dispose();
+      });
+    });
+
+    test('overrideWithValue preserves autoDispose (async)', () {
+      fakeAsync((fa) {
+        final observer = _RecordingObserver();
+        final p = AsyncProvider<int>(
+          (_) async => 1,
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+        final c = ProviderContainer(
+          observers: [observer],
+          overrides: [p.overrideWithValue(const AsyncData<int>(2))],
+        );
+
+        final sub = c.listen<AsyncValue<int>>(p, (prev, next) {});
+        sub.close();
+
+        fa.elapse(const Duration(milliseconds: 9));
+        expect(observer.disposeCount, 0);
+
+        fa.elapse(const Duration(milliseconds: 2));
+        expect(observer.disposeCount, 1);
+
+        c.dispose();
+      });
+    });
   });
 
   group('AsyncProvider (future)', () {
@@ -918,6 +970,37 @@ void main() {
       expect(events.last.$1, isA<AsyncData<int>>());
       expect(events.last.$2, isA<AsyncData<int>>());
       expect((events.last.$2 as AsyncData<int>).value, 1);
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('listen without fireImmediately uses AsyncError as previous', () async {
+      var shouldThrow = true;
+      final p = AsyncProvider<int>((_) {
+        if (shouldThrow) {
+          throw StateError('boom');
+        }
+        return 1;
+      });
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      });
+
+      expect(events, isEmpty);
+
+      shouldThrow = false;
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events.length, 2);
+      expect(events.first.$1, isA<AsyncError<int>>());
+      expect(events.first.$2, isA<AsyncLoading<int>>());
+      expect(events.last.$1, isA<AsyncLoading<int>>());
+      expect(events.last.$2, isA<AsyncData<int>>());
 
       sub.close();
       c.dispose();
@@ -2566,6 +2649,19 @@ void main() {
       expect(observer.fails.single.error, isA<StateError>());
 
       await ctrl.close();
+      c.dispose();
+    });
+
+    test('fireImmediately triggers didUpdateProvider', () {
+      final observer = _RecordingObserver();
+      final p = Provider<int>((_) => 10);
+      final c = ProviderContainer(observers: [observer]);
+
+      final sub = c.listen<int>(p, (prev, next) {}, fireImmediately: true);
+
+      expect(observer.updates, ['null->10']);
+
+      sub.close();
       c.dispose();
     });
   });

@@ -892,6 +892,36 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets('ConsumerStatefulWidget didChangeDependencies on container swap', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 0);
+    final c1 = ProviderContainer(overrides: [p.overrideWithValue(1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWithValue(2)]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(home: _DidChangeDepsValueWidget(provider: p)),
+      ),
+    );
+    expect(find.text('deps=1 current=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(home: _DidChangeDepsValueWidget(provider: p)),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('deps=2 current=2'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets('Consumer updates subscriptions when container swaps', (
     tester,
   ) async {
@@ -2315,6 +2345,36 @@ class _DidChangeReadWidgetState
   void didChangeDependencies() {
     super.didChangeDependencies();
     _depsValue ??= ref.read(widget.provider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = ref.watch(widget.provider);
+    return Text(
+      'deps=$_depsValue current=$current',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _DidChangeDepsValueWidget extends ConsumerStatefulWidget {
+  const _DidChangeDepsValueWidget({required this.provider});
+
+  final Provider<int> provider;
+
+  @override
+  ConsumerState<_DidChangeDepsValueWidget> createState() =>
+      _DidChangeDepsValueWidgetState();
+}
+
+class _DidChangeDepsValueWidgetState
+    extends ConsumerState<_DidChangeDepsValueWidget> {
+  int _depsValue = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _depsValue = ref.read(widget.provider);
   }
 
   @override
