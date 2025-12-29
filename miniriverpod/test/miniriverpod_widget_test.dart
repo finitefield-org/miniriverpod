@@ -309,6 +309,64 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets(
+      'ProviderScope swap detaches old container subscriptions', (tester) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed1, 0);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, 1);
+    expect(disposed2, 0);
+
+    c1.invalidate(p);
+    await tester.pump();
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, greaterThanOrEqualTo(1));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets('Consumer listen fireImmediately does not loop rebuilds', (
     tester,
   ) async {
