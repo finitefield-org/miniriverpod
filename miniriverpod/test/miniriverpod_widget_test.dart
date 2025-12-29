@@ -139,6 +139,37 @@ void main() {
     expect(disposed, 1);
   });
 
+  testWidgets('WidgetRef listen fireImmediately reports initial value', (
+    tester,
+  ) async {
+    var value = 1;
+    final p = Provider<int>((_) => value);
+    final eventsListen = <String>[];
+    final eventsManual = <String>[];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: _ListenOnce(
+            provider: p,
+            onListen: (prev, next) {
+              eventsListen.add('$prev->$next');
+            },
+            onListenManual: (prev, next) {
+              eventsManual.add('$prev->$next');
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(eventsListen, ['null->1']);
+    expect(eventsManual, ['null->1']);
+
+    value = 2;
+    await tester.pump();
+  });
+
   testWidgets('ProviderScope switches container and updates subscriptions', (
     tester,
   ) async {
@@ -373,6 +404,44 @@ class _ConditionalConsumerState
   @override
   Widget build(BuildContext context) {
     final value = widget.useA ? ref.watch(widget.a) : ref.watch(widget.b);
+    return Text('v=$value', textDirection: TextDirection.ltr);
+  }
+}
+
+class _ListenOnce extends ConsumerStatefulWidget {
+  const _ListenOnce({
+    required this.provider,
+    required this.onListen,
+    required this.onListenManual,
+  });
+
+  final Provider<int> provider;
+  final void Function(int? previous, int next) onListen;
+  final void Function(int? previous, int next) onListenManual;
+
+  @override
+  ConsumerState<_ListenOnce> createState() => _ListenOnceState();
+}
+
+class _ListenOnceState extends ConsumerState<_ListenOnce> {
+  bool _listened = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_listened) {
+      _listened = true;
+      ref.listen<int>(
+        widget.provider,
+        widget.onListen,
+        fireImmediately: true,
+      );
+      ref.listenManual<int>(
+        widget.provider,
+        widget.onListenManual,
+        fireImmediately: true,
+      );
+    }
+    final value = ref.watch(widget.provider);
     return Text('v=$value', textDirection: TextDirection.ltr);
   }
 }
