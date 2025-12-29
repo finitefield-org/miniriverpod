@@ -139,6 +139,35 @@ void main() {
     expect(disposed, 1);
   });
 
+  testWidgets('ProviderScope internal container uses overrides/observers', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 1);
+    final observer = _WidgetObserver();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [p.overrideWithValue(42)],
+        observers: [observer],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) => Text(
+              'v=${ref.watch(p)}',
+              textDirection: TextDirection.ltr,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('v=42'), findsOneWidget);
+    expect(observer.adds, [42]);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(observer.disposeCount, 1);
+  });
+
   testWidgets('WidgetRef listen fireImmediately reports initial value', (
     tester,
   ) async {
@@ -443,5 +472,20 @@ class _ListenOnceState extends ConsumerState<_ListenOnce> {
     }
     final value = ref.watch(widget.provider);
     return Text('v=$value', textDirection: TextDirection.ltr);
+  }
+}
+
+class _WidgetObserver extends ProviderObserver {
+  final List<Object?> adds = [];
+  int disposeCount = 0;
+
+  @override
+  void didAddProvider(ProviderObserverContext context, Object? value) {
+    adds.add(value);
+  }
+
+  @override
+  void didDisposeProvider(ProviderObserverContext context) {
+    disposeCount++;
   }
 }
