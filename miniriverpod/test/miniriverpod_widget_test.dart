@@ -1305,6 +1305,44 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets('ProviderScope keeps subscriptions with same container', (
+    tester,
+  ) async {
+    var disposed = 0;
+    final p = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final container = ProviderContainer();
+    final key = GlobalKey<_ContainerSameHostState>();
+
+    await tester.pumpWidget(
+      _ContainerSameHost(
+        key: key,
+        container: container,
+        provider: p,
+      ),
+    );
+
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed, 0);
+
+    key.currentState!.toggle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+  });
+
   testWidgets(
       'ConsumerStatefulWidget listenManual registers each subscription', (
     tester,
@@ -1770,6 +1808,40 @@ class _ContainerSwapHostState extends State<_ContainerSwapHost> {
     return ProviderScope(
       container: _useFirst ? widget.first : widget.second,
       child: MaterialApp(home: _ValueText(widget.provider)),
+    );
+  }
+}
+
+class _ContainerSameHost extends StatefulWidget {
+  const _ContainerSameHost({
+    super.key,
+    required this.container,
+    required this.provider,
+  });
+
+  final ProviderContainer container;
+  final Provider<int> provider;
+
+  @override
+  State<_ContainerSameHost> createState() => _ContainerSameHostState();
+}
+
+class _ContainerSameHostState extends State<_ContainerSameHost> {
+  bool _useAlt = false;
+
+  void toggle() {
+    setState(() {
+      _useAlt = !_useAlt;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ProviderScope(
+      container: widget.container,
+      child: MaterialApp(
+        home: _useAlt ? _ValueText(widget.provider) : _ValueText(widget.provider),
+      ),
     );
   }
 }
