@@ -108,6 +108,37 @@ void main() {
     expect(disposed, 1);
   });
 
+  testWidgets('ProviderScope disposes internally created container', (
+    tester,
+  ) async {
+    var disposed = 0;
+    final p = Provider<int>((ref) {
+      ref.onDispose(() => disposed++);
+      return 1;
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              return Text(
+                'v=${ref.watch(p)}',
+                textDirection: TextDirection.ltr,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(disposed, 1);
+  });
+
   testWidgets('ProviderScope switches container and updates subscriptions', (
     tester,
   ) async {
