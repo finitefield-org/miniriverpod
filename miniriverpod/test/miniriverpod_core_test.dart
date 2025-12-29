@@ -2323,6 +2323,61 @@ void main() {
       sub.close();
       c.dispose();
     });
+
+    test('concurrent: pending -> success state transitions', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#concurrentSuccess);
+      final c = ProviderContainer();
+      final states = <String>[];
+
+      final sub = c.listen<MutationState<int>>(token, (_, next) {
+        states.add(next.runtimeType.toString());
+      }, fireImmediately: true);
+
+      final completer = Completer<int>();
+      Call<int> pendingThenSuccess() => p.mutate(token, (_) async {
+        return completer.future;
+      }, concurrency: Concurrency.concurrent);
+
+      final f = c.invoke(pendingThenSuccess());
+      await Future<void>.delayed(Duration.zero);
+      completer.complete(1);
+      await f;
+      await Future<void>.delayed(Duration.zero);
+
+      final nonIdle = states.where((s) => !s.startsWith('Idle')).toList();
+      expect(nonIdle.first.startsWith('PendingMutationState'), isTrue);
+      expect(nonIdle.last.startsWith('SuccessMutationState'), isTrue);
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('concurrent: pending -> error state transitions', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#concurrentError);
+      final c = ProviderContainer();
+      final states = <String>[];
+
+      final sub = c.listen<MutationState<int>>(token, (_, next) {
+        states.add(next.runtimeType.toString());
+      }, fireImmediately: true);
+
+      Call<int> fail() => p.mutate(token, (_) async {
+        await Future<void>.delayed(Duration.zero);
+        throw StateError('boom');
+      }, concurrency: Concurrency.concurrent);
+
+      await expectLater(c.invoke(fail()), throwsA(isA<StateError>()));
+      await Future<void>.delayed(Duration.zero);
+
+      final nonIdle = states.where((s) => !s.startsWith('Idle')).toList();
+      expect(nonIdle.first.startsWith('PendingMutationState'), isTrue);
+      expect(nonIdle.last.startsWith('ErrorMutationState'), isTrue);
+
+      sub.close();
+      c.dispose();
+    });
   });
 
   group('invalidate keepPrevious edge', () {
