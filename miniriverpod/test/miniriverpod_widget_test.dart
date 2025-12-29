@@ -1137,6 +1137,59 @@ void main() {
     container.dispose();
   });
 
+  testWidgets('ProviderScope rebuilds subscriptions when container swaps', (
+    tester,
+  ) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+    final key = GlobalKey<_ContainerSwapHostState>();
+
+    await tester.pumpWidget(
+      _ContainerSwapHost(
+        key: key,
+        first: c1,
+        second: c2,
+        provider: p,
+      ),
+    );
+
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposed1, 0);
+    expect(disposed2, 0);
+
+    key.currentState!.swap();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, 1);
+    expect(disposed2, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets(
       'ConsumerStatefulWidget listenManual registers each subscription', (
     tester,
@@ -1519,6 +1572,40 @@ class _ListenManualTwiceState extends ConsumerState<_ListenManualTwice> {
     return Text(
       'v=${ref.watch(widget.provider)}',
       textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _ContainerSwapHost extends StatefulWidget {
+  const _ContainerSwapHost({
+    super.key,
+    required this.first,
+    required this.second,
+    required this.provider,
+  });
+
+  final ProviderContainer first;
+  final ProviderContainer second;
+  final Provider<int> provider;
+
+  @override
+  State<_ContainerSwapHost> createState() => _ContainerSwapHostState();
+}
+
+class _ContainerSwapHostState extends State<_ContainerSwapHost> {
+  bool _useFirst = true;
+
+  void swap() {
+    setState(() {
+      _useFirst = !_useFirst;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ProviderScope(
+      container: _useFirst ? widget.first : widget.second,
+      child: MaterialApp(home: _ValueText(widget.provider)),
     );
   }
 }
