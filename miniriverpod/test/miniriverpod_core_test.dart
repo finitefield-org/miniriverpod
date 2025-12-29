@@ -2148,6 +2148,25 @@ void main() {
       });
     });
 
+    test('dispose notifies mutation token autoDispose', () {
+      fakeAsync((fa) {
+        final observer = _RecordingObserver();
+        final p = Provider<int>((_) => 0);
+        final token = p.mutation<int>(#disposeToken);
+        final c = ProviderContainer(observers: [observer]);
+
+        final sub = c.listen<MutationState<int>>(token, (_, __) {});
+        expect(observer.adds.length, 1);
+
+        sub.close();
+        fa.elapse(Duration.zero);
+
+        expect(observer.disposeCount, 1);
+
+        c.dispose();
+      });
+    });
+
     test('dispose notifies all providers', () {
       final observer = _RecordingObserver();
       final p1 = Provider<int>((_) => 1);
