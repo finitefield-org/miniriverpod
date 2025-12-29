@@ -168,6 +168,20 @@ void main() {
     expect(observer.disposeCount, 1);
   });
 
+  testWidgets('ProviderScope.of asserts without scope', (tester) async {
+    await tester.pumpWidget(
+      Builder(
+        builder: (context) {
+          ProviderScope.of(context);
+          return const SizedBox();
+        },
+      ),
+    );
+    final exception = tester.takeException();
+    expect(exception, isA<AssertionError>());
+    expect(exception.toString(), contains('No ProviderScope found in context'));
+  });
+
   testWidgets('WidgetRef listen/listenManual persist after unmount', (
     tester,
   ) async {
