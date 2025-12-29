@@ -937,6 +937,79 @@ void main() {
     container.dispose();
   });
 
+  testWidgets('ConsumerStatefulWidget injects ref in didChangeDependencies', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 1);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: _DidChangeReadWidget(provider: p)),
+      ),
+    );
+
+    expect(find.text('deps=1 current=1'), findsOneWidget);
+  });
+
+  testWidgets(
+      'ConsumerStatefulWidget drops old watch on internal setState', (
+    tester,
+  ) async {
+    var disposedA = 0;
+    var disposedB = 0;
+    final a = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposedA++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final b = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposedB++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final container = ProviderContainer();
+    final key = GlobalKey<_ToggleWatchStatefulState>();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ToggleWatchStateful(
+            key: key,
+            a: a,
+            b: b,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposedA, 0);
+    expect(disposedB, 0);
+
+    key.currentState!.toggle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposedA, 1);
+    expect(disposedB, 0);
+
+    key.currentState!.toggle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=1'), findsOneWidget);
+    expect(disposedB, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+  });
+
   testWidgets('WidgetRef scope/invalidate/refresh/refreshValue work', (
     tester,
   ) async {
@@ -975,6 +1048,9 @@ void main() {
     final asyncRefreshed = await key.currentState!.refreshAsync();
     expect(asyncRefreshed, 2);
     expect(key.currentState!.readAsync().valueOrNull, 2);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 
   testWidgets('WidgetRef listenManual without fireImmediately matches listen', (
@@ -1157,6 +1233,68 @@ class _ConditionalConsumerState
   @override
   Widget build(BuildContext context) {
     final value = widget.useA ? ref.watch(widget.a) : ref.watch(widget.b);
+    return Text('v=$value', textDirection: TextDirection.ltr);
+  }
+}
+
+class _DidChangeReadWidget extends ConsumerStatefulWidget {
+  const _DidChangeReadWidget({required this.provider});
+
+  final Provider<int> provider;
+
+  @override
+  ConsumerState<_DidChangeReadWidget> createState() =>
+      _DidChangeReadWidgetState();
+}
+
+class _DidChangeReadWidgetState
+    extends ConsumerState<_DidChangeReadWidget> {
+  int? _depsValue;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _depsValue ??= ref.read(widget.provider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = ref.watch(widget.provider);
+    return Text(
+      'deps=$_depsValue current=$current',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _ToggleWatchStateful extends ConsumerStatefulWidget {
+  const _ToggleWatchStateful({
+    super.key,
+    required this.a,
+    required this.b,
+  });
+
+  final Provider<int> a;
+  final Provider<int> b;
+
+  @override
+  ConsumerState<_ToggleWatchStateful> createState() =>
+      _ToggleWatchStatefulState();
+}
+
+class _ToggleWatchStatefulState
+    extends ConsumerState<_ToggleWatchStateful> {
+  bool _useA = true;
+
+  void toggle() {
+    setState(() {
+      _useA = !_useA;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _useA ? ref.watch(widget.a) : ref.watch(widget.b);
     return Text('v=$value', textDirection: TextDirection.ltr);
   }
 }
