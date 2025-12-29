@@ -1027,6 +1027,33 @@ void main() {
     });
   });
 
+  group('Ref.cache', () {
+    test('cacheSet stores and cache reads within container', () {
+      const key = 'message';
+      var builds = 0;
+      final p = Provider<String>((ref) {
+        builds++;
+        final cached = ref.cache<String>(key);
+        if (cached != null) {
+          return cached;
+        }
+        ref.cacheSet<String>(key, 'hello');
+        return 'hello';
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(p), 'hello');
+      expect(c.read(p), 'hello');
+      expect(builds, 1);
+
+      c.invalidate(p);
+      expect(c.read(p), 'hello');
+      expect(builds, 2);
+
+      c.dispose();
+    });
+  });
+
   group('Scope', () {
     test('getScope returns injected value', () {
       final token = Scope<String>.required('message');
