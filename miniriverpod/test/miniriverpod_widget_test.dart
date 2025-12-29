@@ -606,6 +606,52 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('WidgetRef watch reflects ref.emit stream updates', (
+    tester,
+  ) async {
+    final controller = StreamController<int>();
+    final container = ProviderContainer();
+    final p = AsyncProvider<int>(
+      (ref) {
+        ref.emit(controller.stream);
+        return 0;
+      },
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref) {
+              final state = ref.watch(p);
+              return Text(
+                _describeAsync(state),
+                textDirection: TextDirection.ltr,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('data:0:idle'), findsOneWidget);
+
+    controller.add(1);
+    await tester.pumpAndSettle();
+    expect(find.text('data:1:idle'), findsOneWidget);
+
+    controller.addError(StateError('boom'));
+    await tester.pumpAndSettle();
+    expect(find.text('error:StateError'), findsOneWidget);
+
+    await controller.close();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+    await tester.pump();
+  });
+
   testWidgets('ProviderScope switches container and updates subscriptions', (
     tester,
   ) async {
