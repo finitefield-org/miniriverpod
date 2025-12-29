@@ -1178,6 +1178,80 @@ void main() {
     container.dispose();
   });
 
+  testWidgets('ConsumerWidget listenManual persists after unmount', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final events = <String>[];
+    final listened = ValueNotifier<bool>(false);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ManualListenConsumerWidget(
+            provider: p,
+            listened: listened,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    value = 2;
+    container.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1', '1->2']);
+
+    container.dispose();
+  });
+
+  testWidgets('ConsumerStatefulWidget listenManual persists after unmount', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final events = <String>[];
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ManualListenConsumerStateful(
+            provider: p,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    value = 2;
+    container.invalidate(p);
+    await tester.pump();
+    expect(events, ['0->1', '1->2']);
+
+    container.dispose();
+  });
+
   testWidgets('ProviderScope rebuilds subscriptions when container swaps', (
     tester,
   ) async {
@@ -1614,6 +1688,55 @@ class _ListenManualTwiceState extends ConsumerState<_ListenManualTwice> {
       'v=${ref.watch(widget.provider)}',
       textDirection: TextDirection.ltr,
     );
+  }
+}
+
+class _ManualListenConsumerWidget extends ConsumerWidget {
+  const _ManualListenConsumerWidget({
+    required this.provider,
+    required this.listened,
+    required this.onListen,
+  });
+
+  final Provider<int> provider;
+  final ValueNotifier<bool> listened;
+  final void Function(int? previous, int next) onListen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!listened.value) {
+      listened.value = true;
+      ref.listenManual<int>(provider, onListen);
+    }
+    return const SizedBox();
+  }
+}
+
+class _ManualListenConsumerStateful extends ConsumerStatefulWidget {
+  const _ManualListenConsumerStateful({
+    required this.provider,
+    required this.onListen,
+  });
+
+  final Provider<int> provider;
+  final void Function(int? previous, int next) onListen;
+
+  @override
+  ConsumerState<_ManualListenConsumerStateful> createState() =>
+      _ManualListenConsumerStatefulState();
+}
+
+class _ManualListenConsumerStatefulState
+    extends ConsumerState<_ManualListenConsumerStateful> {
+  bool _listened = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_listened) {
+      _listened = true;
+      ref.listenManual<int>(widget.provider, widget.onListen);
+    }
+    return const SizedBox();
   }
 }
 
