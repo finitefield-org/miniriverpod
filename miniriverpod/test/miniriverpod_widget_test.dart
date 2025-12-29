@@ -367,6 +367,49 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets('ProviderScope swaps to new container values/observers', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 0);
+    final observer1 = _WidgetObserver();
+    final observer2 = _WidgetObserver();
+
+    final c1 = ProviderContainer(
+      overrides: [p.overrideWithValue(1)],
+      observers: [observer1],
+    );
+    final c2 = ProviderContainer(
+      overrides: [p.overrideWithValue(2)],
+      observers: [observer2],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c1,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+    expect(observer1.adds, [1]);
+    expect(observer2.adds, isEmpty);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: c2,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('v=2'), findsOneWidget);
+    expect(observer1.adds, [1]);
+    expect(observer2.adds, [2]);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets('Consumer listen fireImmediately does not loop rebuilds', (
     tester,
   ) async {

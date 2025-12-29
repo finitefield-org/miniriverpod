@@ -408,6 +408,30 @@ void main() {
       c.dispose();
     });
 
+    test('listen without fireImmediately keeps first previous for sync', () async {
+      var value = 0;
+      final p = Provider<int>((_) => value);
+      final c = ProviderContainer();
+      final events = <String>[];
+
+      final sub = c.listen<int>(p, (prev, next) {
+        events.add('$prev->$next');
+      });
+
+      value = 1;
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(events, ['0->1']);
+
+      value = 2;
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(events, ['0->1', '1->2']);
+
+      sub.close();
+      c.dispose();
+    });
+
     test('ProviderSubscription.close can be called twice safely', () {
       final p = Provider<int>((_) => 1);
       final c = ProviderContainer();
@@ -712,6 +736,35 @@ void main() {
       expect(events.first.$1, isA<AsyncLoading<int>>());
       expect(events.first.$2, isA<AsyncData<int>>());
       expect((events.first.$2 as AsyncData<int>).value, 2);
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('listen without fireImmediately keeps previous after first async data', () async {
+      var value = 0;
+      final p = AsyncProvider<int>((_) async => value);
+      final c = ProviderContainer();
+      final events = <(AsyncValue<int>?, AsyncValue<int>)>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add((prev, next));
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      expect(events.length, 1);
+      expect(events.first.$1, isA<AsyncLoading<int>>());
+      expect(events.first.$2, isA<AsyncData<int>>());
+
+      value = 1;
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(events.length, 3);
+      expect(events[1].$1, isA<AsyncData<int>>());
+      expect(events[1].$2, isA<AsyncData<int>>());
+      expect((events[1].$2 as AsyncData<int>).isRefreshing, true);
+      expect(events[2].$1, isA<AsyncData<int>>());
+      expect(events[2].$2, isA<AsyncData<int>>());
 
       sub.close();
       c.dispose();
