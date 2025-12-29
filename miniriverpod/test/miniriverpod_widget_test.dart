@@ -168,6 +168,48 @@ void main() {
     expect(observer.disposeCount, 1);
   });
 
+  testWidgets('WidgetRef listen/listenManual persist after unmount', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final eventsListen = <String>[];
+    final eventsManual = <String>[];
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ListenPersistent(
+            provider: p,
+            onListen: (prev, next) => eventsListen.add('$prev->$next'),
+            onListenManual: (prev, next) => eventsManual.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+
+    expect(eventsListen, ['0->1']);
+    expect(eventsManual, ['0->1']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    value = 2;
+    container.invalidate(p);
+    await tester.pump();
+
+    expect(eventsListen, ['0->1', '1->2']);
+    expect(eventsManual, ['0->1', '1->2']);
+
+    container.dispose();
+  });
+
   testWidgets('WidgetRef listen fireImmediately reports initial value', (
     tester,
   ) async {
@@ -472,6 +514,35 @@ class _ListenOnceState extends ConsumerState<_ListenOnce> {
     }
     final value = ref.watch(widget.provider);
     return Text('v=$value', textDirection: TextDirection.ltr);
+  }
+}
+
+class _ListenPersistent extends ConsumerStatefulWidget {
+  const _ListenPersistent({
+    required this.provider,
+    required this.onListen,
+    required this.onListenManual,
+  });
+
+  final Provider<int> provider;
+  final void Function(int? previous, int next) onListen;
+  final void Function(int? previous, int next) onListenManual;
+
+  @override
+  ConsumerState<_ListenPersistent> createState() => _ListenPersistentState();
+}
+
+class _ListenPersistentState extends ConsumerState<_ListenPersistent> {
+  bool _listened = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_listened) {
+      _listened = true;
+      ref.listen<int>(widget.provider, widget.onListen);
+      ref.listenManual<int>(widget.provider, widget.onListenManual);
+    }
+    return const SizedBox();
   }
 }
 
