@@ -68,6 +68,7 @@ class _ProviderScopeState extends State<ProviderScope> {
         !identical(widget.container, oldWidget.container)) {
       _container = widget.container!;
     }
+    // 内部生成コンテナは維持し、overrides/observers の変更は反映しない。
   }
 
   @override
