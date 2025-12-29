@@ -1426,6 +1426,31 @@ void main() {
       sub.close();
       c.dispose();
     });
+
+    test('providerDidFail reports ref.emit stream errors', () async {
+      final observer = _RecordingObserver();
+      final ctrl = StreamController<int>();
+      final p = AsyncProvider<int>((ref) {
+        ref.emit(ctrl.stream);
+        return 0;
+      });
+      final c = ProviderContainer(observers: [observer]);
+
+      expect((c.read(p) as AsyncData<int>).value, 0);
+
+      ctrl.add(1);
+      await Future<void>.delayed(Duration.zero);
+
+      ctrl.addError(StateError('boom'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.fails.length, 1);
+      expect(identical(observer.fails.single.provider, p), isTrue);
+      expect(observer.fails.single.error, isA<StateError>());
+
+      await ctrl.close();
+      c.dispose();
+    });
   });
 
   group('ProviderContainer lifecycle', () {
