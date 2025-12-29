@@ -686,6 +686,35 @@ void main() {
     expect(buildCount, 1);
   });
 
+  testWidgets(
+      'ConsumerStatefulWidget listen fireImmediately does not loop rebuilds', (
+    tester,
+  ) async {
+    final p = Provider<int>((_) => 1);
+    var buildCount = 0;
+    final listened = ValueNotifier<bool>(false);
+    final events = <String>[];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: _ListenInConsumerStateful(
+            provider: p,
+            listened: listened,
+            onBuild: () => buildCount++,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    expect(buildCount, 1);
+    expect(events, ['null->1']);
+
+    await tester.pump();
+    expect(buildCount, 1);
+  });
+
   testWidgets('ConsumerWidget unsubscribes when condition changes', (
     tester,
   ) async {
@@ -855,6 +884,38 @@ void main() {
     expect(asyncRefreshed, 2);
     expect(key.currentState!.readAsync().valueOrNull, 2);
   });
+
+  testWidgets('WidgetRef listenManual without fireImmediately matches listen', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final eventsListen = <String>[];
+    final eventsManual = <String>[];
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _ListenPersistent(
+            provider: p,
+            onListen: (prev, next) => eventsListen.add('$prev->$next'),
+            onListenManual: (prev, next) => eventsManual.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+
+    expect(eventsListen, ['0->1']);
+    expect(eventsManual, ['0->1']);
+
+    container.dispose();
+  });
 }
 
 class _ValueText extends ConsumerWidget {
@@ -1022,6 +1083,44 @@ class _ListenInConsumerWidget extends ConsumerWidget {
     }
     return Text(
       'v=${ref.watch(provider)}',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _ListenInConsumerStateful extends ConsumerStatefulWidget {
+  const _ListenInConsumerStateful({
+    required this.provider,
+    required this.listened,
+    required this.onBuild,
+    required this.onListen,
+  });
+
+  final Provider<int> provider;
+  final ValueNotifier<bool> listened;
+  final void Function() onBuild;
+  final void Function(int? previous, int next) onListen;
+
+  @override
+  ConsumerState<_ListenInConsumerStateful> createState() =>
+      _ListenInConsumerStatefulState();
+}
+
+class _ListenInConsumerStatefulState
+    extends ConsumerState<_ListenInConsumerStateful> {
+  @override
+  Widget build(BuildContext context) {
+    widget.onBuild();
+    if (!widget.listened.value) {
+      widget.listened.value = true;
+      ref.listen<int>(
+        widget.provider,
+        widget.onListen,
+        fireImmediately: true,
+      );
+    }
+    return Text(
+      'v=${ref.watch(widget.provider)}',
       textDirection: TextDirection.ltr,
     );
   }
