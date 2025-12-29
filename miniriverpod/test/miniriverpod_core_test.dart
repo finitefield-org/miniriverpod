@@ -1456,6 +1456,41 @@ void main() {
 
       c.dispose();
     });
+
+    test('state write inside AsyncProvider notifies listeners', () async {
+      final p = AsyncProvider<int>((ref) async {
+        await Future<void>.delayed(Duration.zero);
+        ref.state = const AsyncData<int>(1);
+        return 2;
+      });
+      final c = ProviderContainer();
+      final updates = <AsyncValue<int>>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (_, next) {
+        updates.add(next);
+      }, fireImmediately: true);
+
+      expect(updates.length, 1);
+      expect(updates.first, isA<AsyncLoading<int>>());
+
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        updates.any(
+          (e) => e is AsyncData<int> && (e as AsyncData<int>).value == 1,
+        ),
+        isTrue,
+      );
+
+      await c.read(p.future);
+      await Future<void>.delayed(Duration.zero);
+
+      final last = updates.last;
+      expect(last, isA<AsyncData<int>>());
+      expect((last as AsyncData<int>).value, 2);
+
+      sub.close();
+      c.dispose();
+    });
   });
 
   group('Ref.cache', () {
