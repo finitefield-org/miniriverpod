@@ -652,6 +652,38 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('ProviderObserver updates fire via ProviderScope', (
+    tester,
+  ) async {
+    var value = 0;
+    final p = Provider<int>((_) => value);
+    final observer = _WidgetUpdateObserver();
+    final container = ProviderContainer(observers: [observer]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+
+    expect(find.text('v=0'), findsOneWidget);
+    expect(observer.adds, [0]);
+    expect(observer.updates, isEmpty);
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pumpAndSettle();
+
+    expect(find.text('v=1'), findsOneWidget);
+    expect(observer.updates, ['0->1']);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+    await tester.pump();
+  });
+
   testWidgets('ProviderScope switches container and updates subscriptions', (
     tester,
   ) async {
@@ -2691,5 +2723,24 @@ class _WidgetObserver extends ProviderObserver {
   @override
   void didDisposeProvider(ProviderObserverContext context) {
     disposeCount++;
+  }
+}
+
+class _WidgetUpdateObserver extends ProviderObserver {
+  final List<Object?> adds = [];
+  final List<String> updates = [];
+
+  @override
+  void didAddProvider(ProviderObserverContext context, Object? value) {
+    adds.add(value);
+  }
+
+  @override
+  void didUpdateProvider(
+    ProviderObserverContext context,
+    Object? previousValue,
+    Object? newValue,
+  ) {
+    updates.add('$previousValue->$newValue');
   }
 }
