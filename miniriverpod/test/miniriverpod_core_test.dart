@@ -334,6 +334,30 @@ void main() {
       });
     });
 
+    test('autoDispose: keepAlive closed during build does not keep alive', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        final p = Provider<int>(
+          (ref) {
+            final link = ref.keepAlive();
+            link.close();
+            ref.onDispose(() => disposed++);
+            return 1;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        expect(c.read(p), 1);
+
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
     test('notifier returns provider instance with correct type', () {
       final p = _CounterProvider();
       final c = ProviderContainer();
