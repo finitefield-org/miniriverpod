@@ -489,6 +489,18 @@ void main() {
         c.dispose();
       });
     });
+
+    test('invalidate on unread provider rebuilds and keeps latest value', () {
+      var builds = 0;
+      final p = Provider<int>((_) => ++builds);
+      final c = ProviderContainer();
+
+      c.invalidate(p);
+      expect(builds, 2);
+      expect(c.read(p), 2);
+
+      c.dispose();
+    });
   });
 
   group('Dependencies', () {
@@ -953,6 +965,32 @@ void main() {
       c.dispose();
     });
 
+    test('invalidate on unread AsyncProvider ignores initial build', () async {
+      var builds = 0;
+      final completers = <Completer<int>>[];
+      final p = AsyncProvider<int>((_) {
+        builds++;
+        final completer = Completer<int>();
+        completers.add(completer);
+        return completer.future;
+      });
+      final c = ProviderContainer();
+
+      c.invalidate(p);
+      expect(builds, 2);
+
+      completers.first.complete(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(p), isA<AsyncLoading<int>>());
+
+      completers.last.complete(2);
+      await Future<void>.delayed(Duration.zero);
+      final state = c.read(p) as AsyncData<int>;
+      expect(state.value, 2);
+
+      c.dispose();
+    });
+
     test('override provides overridden async value', () async {
       final p = AsyncProvider<int>((_) async => 1);
       final c = ProviderContainer(
@@ -1173,6 +1211,33 @@ void main() {
       final v2 = await f2;
       expect(v2, 3);
       expect((c.read(p) as AsyncData<int>).value, 3);
+
+      c.dispose();
+    });
+
+    test('refreshValue on unread AsyncProvider uses latest build', () async {
+      var builds = 0;
+      final completers = <Completer<int>>[];
+      final p = AsyncProvider<int>((_) {
+        builds++;
+        final completer = Completer<int>();
+        completers.add(completer);
+        return completer.future;
+      });
+      final c = ProviderContainer();
+
+      final future = c.refreshValue(p, keepPrevious: true);
+      expect(builds, 2);
+
+      completers.first.complete(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(p), isA<AsyncLoading<int>>());
+
+      completers.last.complete(2);
+      expect(await future, 2);
+      await Future<void>.delayed(Duration.zero);
+      final state = c.read(p) as AsyncData<int>;
+      expect(state.value, 2);
 
       c.dispose();
     });

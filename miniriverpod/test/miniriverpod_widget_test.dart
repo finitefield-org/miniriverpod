@@ -839,6 +839,59 @@ void main() {
     c2.dispose();
   });
 
+  testWidgets('UncontrolledProviderScope swaps container values', (
+    tester,
+  ) async {
+    var disposed1 = 0;
+    var disposed2 = 0;
+    final p = Provider<int>((_) => 0, autoDispose: true);
+
+    final override1 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed1++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+    final override2 = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed2++);
+        return 2;
+      },
+      autoDispose: true,
+      autoDisposeDelay: const Duration(milliseconds: 1),
+    );
+
+    final c1 = ProviderContainer(overrides: [p.overrideWith(override1)]);
+    final c2 = ProviderContainer(overrides: [p.overrideWith(override2)]);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c1,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    expect(find.text('v=1'), findsOneWidget);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c2,
+        child: MaterialApp(home: _ValueText(p)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(find.text('v=2'), findsOneWidget);
+    expect(disposed1, 1);
+    expect(disposed2, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    c1.dispose();
+    c2.dispose();
+  });
+
   testWidgets('Consumer updates subscriptions when container swaps', (
     tester,
   ) async {
@@ -1978,6 +2031,80 @@ void main() {
     container.dispose();
   });
 
+  testWidgets('ConsumerWidget coalesces rebuilds within a frame', (
+    tester,
+  ) async {
+    var value = 0;
+    var builds = 0;
+    final p = Provider<int>((_) => value);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _CountingConsumerWidget(
+            provider: p,
+            onBuild: () => builds++,
+          ),
+        ),
+      ),
+    );
+
+    expect(builds, 1);
+    expect(find.text('v=0'), findsOneWidget);
+
+    value = 1;
+    container.invalidate(p);
+    value = 2;
+    container.invalidate(p);
+
+    await tester.pump();
+    await tester.pump();
+
+    expect(builds, 2);
+    expect(find.text('v=2'), findsOneWidget);
+
+    container.dispose();
+  });
+
+  testWidgets('ConsumerStatefulWidget coalesces rebuilds within a frame', (
+    tester,
+  ) async {
+    var value = 0;
+    var builds = 0;
+    final p = Provider<int>((_) => value);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _CountingConsumerStatefulWidget(
+            provider: p,
+            onBuild: () => builds++,
+          ),
+        ),
+      ),
+    );
+
+    expect(builds, 1);
+    expect(find.text('v=0'), findsOneWidget);
+
+    value = 1;
+    container.invalidate(p);
+    value = 2;
+    container.invalidate(p);
+
+    await tester.pump();
+    await tester.pump();
+
+    expect(builds, 2);
+    expect(find.text('v=2'), findsOneWidget);
+
+    container.dispose();
+  });
+
   testWidgets('WidgetRef.invoke mutation updates UI', (tester) async {
     final provider = Provider<int>((_) => 0);
     final token = provider.mutation<int>(#set);
@@ -2598,6 +2725,32 @@ class _CountingConsumerWidget extends ConsumerWidget {
     onBuild();
     return Text(
       'v=${ref.watch(provider)}',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _CountingConsumerStatefulWidget extends ConsumerStatefulWidget {
+  const _CountingConsumerStatefulWidget({
+    required this.provider,
+    required this.onBuild,
+  });
+
+  final Provider<int> provider;
+  final void Function() onBuild;
+
+  @override
+  ConsumerState<_CountingConsumerStatefulWidget> createState() =>
+      _CountingConsumerStatefulWidgetState();
+}
+
+class _CountingConsumerStatefulWidgetState
+    extends ConsumerState<_CountingConsumerStatefulWidget> {
+  @override
+  Widget build(BuildContext context) {
+    widget.onBuild();
+    return Text(
+      'v=${ref.watch(widget.provider)}',
       textDirection: TextDirection.ltr,
     );
   }
