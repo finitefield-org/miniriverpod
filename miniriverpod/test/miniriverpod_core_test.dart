@@ -503,6 +503,25 @@ void main() {
 
       c.dispose();
     });
+
+    test('AsyncProvider watch rebuilds when dependency changes', () async {
+      var base = 0;
+      final a = Provider<int>((_) => base);
+      final b = AsyncProvider<int>((ref) async => ref.watch(a) + 1);
+      final c = ProviderContainer();
+
+      expect(await c.read(b.future), 1);
+      expect((c.read(b) as AsyncData<int>).value, 1);
+
+      base = 41;
+      c.invalidate(a);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(await c.read(b.future), 42);
+      expect((c.read(b) as AsyncData<int>).value, 42);
+
+      c.dispose();
+    });
   });
 
   group('Overrides', () {
