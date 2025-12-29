@@ -513,6 +513,38 @@ void main() {
       c.dispose();
     });
 
+    test('overrideWithBuild (sync) passes notifier and preserves autoDispose', () {
+      fakeAsync((fa) {
+        var disposed = 0;
+        var called = 0;
+        final p = Provider<int>(
+          (_) => 1,
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+        final c = ProviderContainer(
+          overrides: [
+            p.overrideWithBuild((ref, notifier) {
+              called++;
+              expect(identical(notifier, p), isTrue);
+              ref.onDispose(() => disposed++);
+              return 7;
+            }),
+          ],
+        );
+
+        expect(c.read(p), 7);
+        expect(called, 1);
+
+        final sub = c.listen<int>(p, (_, __) {});
+        sub.close();
+        fa.elapse(const Duration(milliseconds: 11));
+        expect(disposed, 1);
+
+        c.dispose();
+      });
+    });
+
     test('notifier reads overridden provider instance', () {
       final p = _CounterProvider();
       final override = _CounterProvider();
@@ -557,6 +589,31 @@ void main() {
 
       final _AsyncFamilyProvider notifier = c.read(p.notifier);
       expect(identical(notifier, override), isTrue);
+
+      c.dispose();
+    });
+
+    test('refresh/invalidate run against overrides', () async {
+      var originalBuilds = 0;
+      var overrideBuilds = 0;
+      final p = Provider<int>((_) => ++originalBuilds);
+      final override = Provider<int>((_) => ++overrideBuilds);
+      final c = ProviderContainer(overrides: [p.overrideWith(override)]);
+
+      expect(c.read(p), 1);
+      expect(originalBuilds, 0);
+      expect(overrideBuilds, 1);
+
+      final v = c.refresh(p);
+      expect(v, 2);
+      expect(originalBuilds, 0);
+      expect(overrideBuilds, 2);
+
+      c.invalidate(p);
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(p), 3);
+      expect(originalBuilds, 0);
+      expect(overrideBuilds, 3);
 
       c.dispose();
     });
