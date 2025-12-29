@@ -570,6 +570,12 @@ testWidgets('autoDispose demo', (tester) async {
 * `dropLatest` でドロップされた実行：`DroppedMutation`
   → UI ではこれらを **握りつぶす** or **軽く通知**するのが一般的です。
 
+### ProviderObserver の通知範囲
+
+* `providerDidFail` は **AsyncProvider のエラー** と **mutation の失敗**のみ通知します。
+  同期 `Provider` の build 例外は **呼び出し側にそのまま投げられる**ため、
+  `providerDidFail` には通知しません。
+
 ### Stream の厳密破棄
 
 * `ref.emit(stream)` は **再計算/無効化/破棄時に前の購読を cancel** します。

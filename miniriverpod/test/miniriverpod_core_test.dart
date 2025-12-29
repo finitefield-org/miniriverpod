@@ -2068,6 +2068,30 @@ void main() {
       c.dispose();
     });
 
+    test('providerDidFail does not report sync Provider build errors', () {
+      final observer = _RecordingObserver();
+      var shouldThrow = true;
+      final p = Provider<int>((_) {
+        if (shouldThrow) {
+          throw StateError('boom');
+        }
+        return 1;
+      });
+      final c = ProviderContainer(observers: [observer]);
+
+      expect(() => c.read(p), throwsA(isA<StateError>()));
+      expect(observer.fails, isEmpty);
+
+      shouldThrow = false;
+      expect(c.read(p), 1);
+
+      shouldThrow = true;
+      expect(() => c.invalidate(p), throwsA(isA<StateError>()));
+      expect(observer.fails, isEmpty);
+
+      c.dispose();
+    });
+
     test('async updates report loading/data/refreshing/error transitions', () async {
       final observer = _UpdateObserver();
       final completer = Completer<int>();
