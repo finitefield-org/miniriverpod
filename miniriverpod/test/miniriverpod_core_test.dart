@@ -1693,6 +1693,24 @@ void main() {
 
       expect(p1.key, p2.key);
     });
+
+    test('Record mixed named/positional uses record hash', () {
+      final p1 = _RecordMixedProvider((1, a: 2));
+      final p2 = _RecordMixedProvider((1, a: 2));
+      final p3 = _RecordMixedProvider((1, a: 3));
+
+      expect(p1.key, p2.key);
+      expect(p1.key, isNot(p3.key));
+    });
+
+    test('Map with non-string keys uses stable hash', () {
+      final p1 = _ArgsProvider({2: 1, 1: 2}, [1, 2]);
+      final p2 = _ArgsProvider({1: 2, 2: 1}, [1, 2]);
+      final p3 = _ArgsProvider({1: 2, 2: 2}, [1, 2]);
+
+      expect(p1.key, p2.key);
+      expect(p1.key, isNot(p3.key));
+    });
   });
 
   group('family args (node identity & overrides)', () {
@@ -2489,7 +2507,7 @@ final class _CounterProvider extends Provider<int> {
 }
 
 final class _ArgsProvider extends Provider<int> {
-  _ArgsProvider(Map<String, int> map, List<int> list)
+  _ArgsProvider(Map<Object, int> map, List<int> list)
       : super.args((map, list));
 
   @override
@@ -2512,6 +2530,13 @@ final class _RecordNamedProvider extends Provider<int> {
 
 final class _RecordEmptyProvider extends Provider<int> {
   _RecordEmptyProvider(Record args) : super.args(args);
+
+  @override
+  int build(Ref ref) => 0;
+}
+
+final class _RecordMixedProvider extends Provider<int> {
+  _RecordMixedProvider(Record args) : super.args(args);
 
   @override
   int build(Ref ref) => 0;
