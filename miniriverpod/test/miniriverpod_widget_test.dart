@@ -278,6 +278,11 @@ void main() {
     value = 1;
     container.invalidate(p);
     await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
 
     expect(eventsListen, ['0->1']);
     expect(eventsManual, ['0->1']);
@@ -1040,6 +1045,53 @@ void main() {
     await tester.pump();
     container.dispose();
   });
+
+  testWidgets('ConsumerWidget rebuilds on invalidate and disposes on unmount', (
+    tester,
+  ) async {
+    var value = 0;
+    var disposed = 0;
+    var builds = 0;
+    final p = Provider<int>(
+      (ref) {
+        ref.onDispose(() => disposed++);
+        return value;
+      },
+      autoDispose: true,
+      autoDisposeDelay: Duration.zero,
+    );
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: _CountingConsumerWidget(
+            provider: p,
+            onBuild: () => builds++,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('v=0'), findsOneWidget);
+    expect(builds, 1);
+    expect(disposed, 0);
+
+    value = 1;
+    container.invalidate(p);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('v=1'), findsOneWidget);
+    expect(builds, 2);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(disposed, 1);
+
+    container.dispose();
+  });
 }
 
 class _ValueText extends ConsumerWidget {
@@ -1281,6 +1333,25 @@ class _ListenManualTwiceState extends ConsumerState<_ListenManualTwice> {
     }
     return Text(
       'v=${ref.watch(widget.provider)}',
+      textDirection: TextDirection.ltr,
+    );
+  }
+}
+
+class _CountingConsumerWidget extends ConsumerWidget {
+  const _CountingConsumerWidget({
+    required this.provider,
+    required this.onBuild,
+  });
+
+  final Provider<int> provider;
+  final void Function() onBuild;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    onBuild();
+    return Text(
+      'v=${ref.watch(provider)}',
       textDirection: TextDirection.ltr,
     );
   }
