@@ -421,6 +421,31 @@ void main() {
     expect(exception.toString(), contains('No ProviderScope found in context'));
   });
 
+  testWidgets('ProviderScope.of works in StatelessWidget build', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    ProviderContainer? captured;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: Builder(
+          builder: (context) {
+            captured = ProviderScope.of(context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    expect(identical(captured, container), isTrue);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    container.dispose();
+  });
+
   testWidgets('WidgetRef listen/listenManual persist after unmount', (
     tester,
   ) async {
@@ -460,6 +485,25 @@ void main() {
     expect(eventsListen, ['0->1', '1->2']);
     expect(eventsManual, ['0->1', '1->2']);
 
+    container.dispose();
+  });
+
+  testWidgets('ProviderScope.of works in State.didChangeDependencies', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: const MaterialApp(home: _ScopeDepsWidget()),
+      ),
+    );
+
+    expect(find.text('scope=ok'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
     container.dispose();
   });
 
@@ -2882,6 +2926,32 @@ class _DepsCounterState extends State<_DepsCounter> {
   Widget build(BuildContext context) {
     widget.onBuild();
     return const SizedBox();
+  }
+}
+
+class _ScopeDepsWidget extends StatefulWidget {
+  const _ScopeDepsWidget();
+
+  @override
+  State<_ScopeDepsWidget> createState() => _ScopeDepsWidgetState();
+}
+
+class _ScopeDepsWidgetState extends State<_ScopeDepsWidget> {
+  bool _ok = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final container = ProviderScope.of(context);
+    _ok = container is ProviderContainer;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      _ok ? 'scope=ok' : 'scope=ng',
+      textDirection: TextDirection.ltr,
+    );
   }
 }
 

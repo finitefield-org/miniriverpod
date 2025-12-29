@@ -2526,6 +2526,25 @@ void main() {
       c.dispose();
     });
 
+    test('didAddProvider reports last override value', () {
+      final observer = _RecordingObserver();
+      final original = Provider<int>((_) => 0);
+      final override1 = Provider<int>((_) => 1);
+      final override2 = Provider<int>((_) => 2);
+      final c = ProviderContainer(
+        observers: [observer],
+        overrides: [
+          original.overrideWith(override1),
+          original.overrideWith(override2),
+        ],
+      );
+
+      expect(c.read(original), 2);
+      expect(observer.adds, [2]);
+
+      c.dispose();
+    });
+
     test('providerDidFail reports AsyncProvider errors', () async {
       final observer = _RecordingObserver();
       final p = AsyncProvider<int>((_) async {
@@ -3107,6 +3126,7 @@ void main() {
         c.dispose();
       });
     });
+
 
     test('listen fireImmediately uses null previous for MutationToken', () async {
       final p = Provider<int>((_) => 0);
