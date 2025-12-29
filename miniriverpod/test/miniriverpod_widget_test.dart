@@ -278,11 +278,6 @@ void main() {
     value = 1;
     container.invalidate(p);
     await tester.pump();
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
 
     expect(eventsListen, ['0->1']);
     expect(eventsManual, ['0->1']);
