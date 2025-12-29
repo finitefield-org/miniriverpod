@@ -5,6 +5,44 @@ import 'package:fake_async/fake_async.dart';
 import 'package:miniriverpod/miniriverpod_core.dart';
 
 void main() {
+  group('AsyncValue', () {
+    test('accessors and requireValue behavior', () {
+      final st = StackTrace.current;
+      final loading = AsyncLoading<int>(previous: 1);
+      final data = AsyncData<int>(2);
+      final error = AsyncError<int>(StateError('boom'), st, previous: 3);
+
+      expect(loading.isLoading, isTrue);
+      expect(loading.hasError, isFalse);
+      expect(loading.valueOrNull, isNull);
+      expect(loading.value, 1);
+      expect(loading.asData, isNull);
+      expect(loading.asError, isNull);
+
+      expect(data.isLoading, isFalse);
+      expect(data.hasError, isFalse);
+      expect(data.valueOrNull, 2);
+      expect(data.value, 2);
+      expect(data.asData, isNotNull);
+      expect(data.asError, isNull);
+      expect(data.requireValue, 2);
+
+      expect(error.isLoading, isFalse);
+      expect(error.hasError, isTrue);
+      expect(error.valueOrNull, isNull);
+      expect(error.value, 3);
+      expect(error.asData, isNull);
+      expect(error.asError, isNotNull);
+      expect(error.error, isA<StateError>());
+      expect(error.stackTrace, st);
+
+      final loadingNoPrev = AsyncLoading<int>();
+      final errorNoPrev = AsyncError<int>(StateError('nope'), st);
+      expect(() => loadingNoPrev.requireValue, throwsA(isA<StateError>()));
+      expect(() => errorNoPrev.requireValue, throwsA(isA<StateError>()));
+    });
+  });
+
   group('Provider (sync)', () {
     test('read / invalidate / refresh', () async {
       var built = 0;
@@ -352,6 +390,16 @@ void main() {
   });
 
   group('Overrides', () {
+    test('overrideWith throws on unsupported override', () {
+      final p = Provider<int>((_) => 1);
+      expect(() => p.overrideWith('bad'), throwsA(isA<ArgumentError>()));
+    });
+
+    test('AsyncProvider overrideWith throws on unsupported override', () {
+      final p = AsyncProvider<int>((_) async => 1);
+      expect(() => p.overrideWith('bad'), throwsA(isA<ArgumentError>()));
+    });
+
     test('overrides affect dependent providers', () {
       final a = Provider<int>((_) => 1);
       final b = Provider<int>((ref) => ref.watch(a) + 1);
@@ -424,6 +472,29 @@ void main() {
   });
 
   group('AsyncProvider (future)', () {
+    test('listen fireImmediately reports loading snapshot', () {
+      final p = AsyncProvider<int>(
+        (_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return 1;
+        },
+      );
+      final c = ProviderContainer();
+      final events = <AsyncValue<int>?>[];
+
+      final sub = c.listen<AsyncValue<int>>(p, (prev, next) {
+        events.add(prev);
+        events.add(next);
+      }, fireImmediately: true);
+
+      expect(events.length, 2);
+      expect(events.first, isNull);
+      expect(events.last, isA<AsyncLoading<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
     test('sync build returns AsyncData and future completes immediately', () async {
       final p = AsyncProvider<int>((_) => 7);
       final c = ProviderContainer();
@@ -1556,6 +1627,36 @@ void main() {
       updateCancel.close();
       c.dispose();
     });
+
+    test('fireImmediately reports initial value and stops after dispose', () async {
+      var targetVal = 0;
+      final target = Provider<int>((ref) => targetVal);
+      final events = <String>[];
+      final parent = Provider<int>((ref) {
+        ref.listen<int>(
+          target,
+          (prev, next) => events.add('$prev->$next'),
+          fireImmediately: true,
+        );
+        return ref.watch(target);
+      }, autoDispose: true, autoDisposeDelay: Duration.zero);
+
+      final c = ProviderContainer();
+      final parentCancel = c.listen<int>(parent, (_, _) {});
+      await Future<void>.delayed(Duration.zero);
+      expect(events, ['null->0']);
+
+      parentCancel.close();
+      await Future<void>.delayed(Duration.zero);
+
+      targetVal = 1;
+      c.invalidate(target);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events, ['null->0']);
+
+      c.dispose();
+    });
   });
 
   group('Concurrency', () {
@@ -1707,6 +1808,25 @@ void main() {
   });
 
   group('MutationToken', () {
+    test('listen fireImmediately reports Idle state', () {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#idle);
+      final c = ProviderContainer();
+      final events = <MutationState<int>?>[];
+
+      final sub = c.listen<MutationState<int>>(token, (prev, next) {
+        events.add(prev);
+        events.add(next);
+      }, fireImmediately: true);
+
+      expect(events.length, 2);
+      expect(events.first, isNull);
+      expect(events.last, isA<IdleMutationState<int>>());
+
+      sub.close();
+      c.dispose();
+    });
+
     test('initial state is Idle and errors update state', () async {
       final p = Provider<int>((_) => 0);
       final token = p.mutation<int>(#state);
@@ -1837,6 +1957,29 @@ void main() {
       expect((current as SuccessMutationState<int>).value, 2);
 
       sub.close();
+      c.dispose();
+    });
+  });
+
+  group('invalidate keepPrevious edge', () {
+    test('AsyncProvider keepPrevious=false with null previous stays loading', () {
+      final p = AsyncProvider<int>(
+        (_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return 1;
+        },
+      );
+      final c = ProviderContainer();
+
+      final first = c.read(p);
+      expect(first, isA<AsyncLoading<int>>());
+      expect((first as AsyncLoading<int>).previous, isNull);
+
+      c.invalidate(p, keepPrevious: false);
+      final second = c.read(p);
+      expect(second, isA<AsyncLoading<int>>());
+      expect((second as AsyncLoading<int>).previous, isNull);
+
       c.dispose();
     });
   });
