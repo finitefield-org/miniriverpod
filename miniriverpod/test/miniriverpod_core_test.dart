@@ -1468,6 +1468,44 @@ void main() {
 
       c.dispose();
     });
+
+    test('emit keeps throwing CancelledMutation after cancellation', () async {
+      final p = AsyncProvider<int>((_) => 0);
+      final token = p.mutation<void>(#emitCancelRepeat);
+      final errors = <Object>[];
+
+      Call<void> emitTwiceAfter(Duration delay) => p.mutate(token, (ref) async {
+        await Future<void>.delayed(delay);
+        try {
+          ref.emit(Stream<int>.value(1));
+        } catch (e) {
+          errors.add(e);
+        }
+        try {
+          ref.emit(Stream<int>.value(2));
+        } catch (e) {
+          errors.add(e);
+        }
+        if (errors.isNotEmpty) {
+          throw errors.first;
+        }
+      }, concurrency: Concurrency.restart);
+
+      final c = ProviderContainer();
+      c.read(p);
+
+      final f1 = c.invoke(emitTwiceAfter(const Duration(milliseconds: 30)));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final f2 = c.invoke(emitTwiceAfter(const Duration(milliseconds: 5)));
+
+      await expectLater(f1, throwsA(isA<CancelledMutation>()));
+      await f2;
+
+      expect(errors.length, 2);
+      expect(errors.every((e) => e is CancelledMutation), isTrue);
+
+      c.dispose();
+    });
   });
 
   group('onDispose buffering during build', () {
