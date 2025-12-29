@@ -1579,6 +1579,11 @@ class ProviderContainer {
     node?.dispose();
     _clearDependencies(key);
     final provider = _providers[key];
+    if (provider is MutationToken) {
+      final mutKey = _mutationKey(provider);
+      _mutations.remove(mutKey);
+      _mutationStreams.remove(mutKey)?.close();
+    }
     if (provider != null) {
       _notifyDidDispose(provider);
     }

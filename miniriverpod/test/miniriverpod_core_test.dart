@@ -2722,6 +2722,27 @@ void main() {
       c.dispose();
     });
 
+    test('autoDispose resets to Idle after disposal', () {
+      fakeAsync((fa) {
+        final p = Provider<int>((_) => 0);
+        final token = p.mutation<int>(#autoDispose);
+        final c = ProviderContainer();
+
+        final sub = c.listen<MutationState<int>>(token, (_, __) {});
+        c.invoke(p.mutate(token, (_) async => 1));
+        fa.flushMicrotasks();
+
+        expect(c.read(token), isA<SuccessMutationState<int>>());
+
+        sub.close();
+        fa.elapse(Duration.zero);
+
+        expect(c.read(token), isA<IdleMutationState<int>>());
+
+        c.dispose();
+      });
+    });
+
     test('listen fireImmediately uses null previous for MutationToken', () async {
       final p = Provider<int>((_) => 0);
       final token = p.mutation<int>(#fire);
@@ -2751,6 +2772,7 @@ void main() {
       final p = Provider<int>((_) => 0);
       final token = p.mutation<int>(#state);
       final c = ProviderContainer();
+      final sub = c.listen<MutationState<int>>(token, (_, __) {});
 
       expect(c.read(token), isA<IdleMutationState<int>>());
 
@@ -2761,6 +2783,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(c.read(token), isA<ErrorMutationState<int>>());
+      sub.close();
       c.dispose();
     });
 
