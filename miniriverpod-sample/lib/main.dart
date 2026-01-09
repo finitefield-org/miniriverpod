@@ -86,14 +86,15 @@ class UserProvider extends AsyncProvider<User?> {
   UserProvider(): super.args(null);
 
   @override
-  FutureOr<User?> build(Ref ref) async {
+  FutureOr<User?> build(Ref<AsyncValue<User?>> ref) async {
     final api = ref.watch(userApiProvider);
     return api.me();
   }
 
   late final renameMut = mutation<void>(#rename);
 
-  Call<void> rename({String? firstName}) => mutate(renameMut, (ref) async {
+  Call<void, AsyncValue<User?>> rename({String? firstName}) =>
+      mutate(renameMut, (ref) async {
         final cur = ref.watch(this);
         final next = (cur.valueOrNull ?? const User()).copyWith(firstName: firstName);
         ref.state = AsyncData(next, isRefreshing: true);
@@ -116,14 +117,15 @@ class ProductProvider extends AsyncProvider<List<String>> {
   static final fallback = Scope<ProductProvider>.required('ProductProvider.fallback');
 
   @override
-  FutureOr<List<String>> build(Ref ref) async {
+  FutureOr<List<String>> build(Ref<AsyncValue<List<String>>> ref) async {
     final api = ref.watch(productsApiProvider);
     return api.search(search);
   }
 
   late final addAllToCartMut = mutation<void>(#addAllToCart);
 
-  Call<void> addAllToCart() => mutate(addAllToCartMut, (ref) async {
+  Call<void, AsyncValue<List<String>>> addAllToCart() =>
+      mutate(addAllToCartMut, (ref) async {
         final av = ref.watch(this);
         final items = switch (av) {
           AsyncData<List<String>>(:final value) => value,
@@ -494,4 +496,3 @@ class _ErrorTile extends StatelessWidget {
         ],
       );
 }
-

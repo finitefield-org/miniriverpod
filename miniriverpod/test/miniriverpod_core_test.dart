@@ -1617,7 +1617,7 @@ void main() {
         values.add(next.valueOrNull);
       });
 
-      Call<void> reemit() => p.mutate(token, (ref) async {
+      Call<void, AsyncValue<int>> reemit() => p.mutate(token, (ref) async {
         final ctrl1 = StreamController<int>();
         ref.emit(ctrl1.stream);
         ctrl1.add(1);
@@ -1910,7 +1910,8 @@ void main() {
       final p = AsyncProvider<int>((_) => 0);
       final token = p.mutation<void>(#emitCancel);
 
-      Call<void> emitAfter(Duration delay) => p.mutate(token, (ref) async {
+      Call<void, AsyncValue<int>> emitAfter(Duration delay) =>
+          p.mutate(token, (ref) async {
         await Future<void>.delayed(delay);
         ref.emit(Stream<int>.value(1));
       }, concurrency: Concurrency.restart);
@@ -1933,7 +1934,8 @@ void main() {
       final token = p.mutation<void>(#emitCancelRepeat);
       final errors = <Object>[];
 
-      Call<void> emitTwiceAfter(Duration delay) => p.mutate(token, (ref) async {
+      Call<void, AsyncValue<int>> emitTwiceAfter(Duration delay) =>
+          p.mutate(token, (ref) async {
         await Future<void>.delayed(delay);
         try {
           ref.emit(Stream<int>.value(1));
@@ -1973,7 +1975,7 @@ void main() {
       final token = p.mutation<void>(#cancelRef);
       final events = <String>[];
 
-      Call<void> slow() => p.mutate(token, (ref) async {
+      Call<void, int> slow() => p.mutate(token, (ref) async {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         events.add('slow:${ref.isCancelled}');
         try {
@@ -1985,7 +1987,7 @@ void main() {
         }
       }, concurrency: Concurrency.restart);
 
-      Call<void> fast() => p.mutate(token, (ref) async {
+      Call<void, int> fast() => p.mutate(token, (ref) async {
         await Future<void>.delayed(const Duration(milliseconds: 5));
         events.add('fast:${ref.isCancelled}');
         ref.checkCancelled();
@@ -2035,7 +2037,7 @@ void main() {
 
   group('Ref.mounted', () {
     test('mounted turns false when onDispose fires', () {
-      Ref? captured;
+      Ref<int>? captured;
       bool? mountedAtDispose;
       final p = Provider<int>(
         (ref) {
@@ -2059,7 +2061,7 @@ void main() {
     });
 
     test('mounted turns false when container disposes', () {
-      Ref? captured;
+      Ref<int>? captured;
       final p = Provider<int>((ref) {
         captured ??= ref;
         return 1;
@@ -2080,7 +2082,7 @@ void main() {
       final dep = Provider<int>((ref) => ref.watch(owner) + 1);
       final token = owner.mutation<int>(#set);
 
-      Call<int> setTo(int value) => owner.mutate(token, (ref) async {
+      Call<int, int> setTo(int value) => owner.mutate(token, (ref) async {
         ref.state = value;
         return value;
       });
@@ -2568,7 +2570,7 @@ void main() {
       final token = p.mutation<int>(#fail);
       final c = ProviderContainer(observers: [observer]);
 
-      Call<int> fail() => p.mutate(token, (_) async {
+      Call<int, int> fail() => p.mutate(token, (_) async {
         throw StateError('bad');
       });
 
@@ -2741,7 +2743,8 @@ void main() {
       final token = owner.mutation<int>(#disposeMutation);
       final completer = Completer<int>();
 
-      Call<int> pending() => owner.mutate(token, (_) async => completer.future);
+      Call<int, int> pending() =>
+          owner.mutate(token, (_) async => completer.future);
 
       final c = ProviderContainer();
       c.listen<AsyncValue<int>>(p, (prev, next) {});
@@ -2896,7 +2899,7 @@ void main() {
 
       final mutQueue = counter.mutation<int>(#q);
 
-      Call<int> addQ(int v, Duration delay) =>
+      Call<int, int> addQ(int v, Duration delay) =>
           counter.mutate(mutQueue, (ref) async {
             await Future<void>.delayed(delay);
             final next = ref.watch(counter) + v;
@@ -2958,12 +2961,12 @@ void main() {
       final counter = Provider<int>((ref) => 0);
       final mutQueue = counter.mutation<int>(#queueError);
 
-      Call<int> fail() => counter.mutate(mutQueue, (ref) async {
+      Call<int, int> fail() => counter.mutate(mutQueue, (ref) async {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         throw StateError('boom');
       }, concurrency: Concurrency.queue);
 
-      Call<int> succeed() => counter.mutate(mutQueue, (ref) async {
+      Call<int, int> succeed() => counter.mutate(mutQueue, (ref) async {
         final next = ref.watch(counter) + 1;
         ref.state = next;
         return next;
@@ -2985,7 +2988,7 @@ void main() {
       final p = Provider<int>((ref) => 0);
       final mut = p.mutation<void>(#restart);
 
-      Call<void> setAfter(Duration delay, int value) =>
+      Call<void, int> setAfter(Duration delay, int value) =>
           p.mutate(mut, (ref) async {
             await Future<void>.delayed(delay);
             // 古い実行はここで cancel される可能性あり
@@ -3015,18 +3018,18 @@ void main() {
       final p = Provider<int>((_) => 0);
       final token = p.mutation<int>(#restartQueue);
 
-      Call<int> slowQueue() => p.mutate(token, (ref) async {
+      Call<int, int> slowQueue() => p.mutate(token, (ref) async {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         ref.state = 1;
         return 1;
       }, concurrency: Concurrency.queue);
 
-      Call<int> fastQueue() => p.mutate(token, (ref) async {
+      Call<int, int> fastQueue() => p.mutate(token, (ref) async {
         ref.state = 2;
         return 2;
       }, concurrency: Concurrency.queue);
 
-      Call<int> restart() => p.mutate(token, (ref) async {
+      Call<int, int> restart() => p.mutate(token, (ref) async {
         ref.state = 3;
         return 3;
       }, concurrency: Concurrency.restart);
@@ -3063,7 +3066,7 @@ void main() {
       final p = Provider<int>((ref) => 0);
       final mut = p.mutation<void>(#drop);
 
-      Call<void> incSlow(Duration delay) => p.mutate(mut, (ref) async {
+      Call<void, int> incSlow(Duration delay) => p.mutate(mut, (ref) async {
         await Future<void>.delayed(delay);
         ref.state = ref.watch(p) + 1;
       }, concurrency: Concurrency.dropLatest);
@@ -3182,12 +3185,12 @@ void main() {
         states.add(next);
       });
 
-      Call<int> failAfter(Duration delay) => p.mutate(token, (ref) async {
+      Call<int, int> failAfter(Duration delay) => p.mutate(token, (ref) async {
         await Future<void>.delayed(delay);
         throw StateError('old');
       }, concurrency: Concurrency.restart);
 
-      Call<int> succeedAfter(Duration delay, int value) =>
+      Call<int, int> succeedAfter(Duration delay, int value) =>
           p.mutate(token, (ref) async {
             await Future<void>.delayed(delay);
             return value;
@@ -3225,11 +3228,11 @@ void main() {
       });
 
       final completer = Completer<int>();
-      Call<int> slow() => p.mutate(token, (_) async {
+      Call<int, int> slow() => p.mutate(token, (_) async {
         return completer.future;
       }, concurrency: Concurrency.dropLatest);
 
-      Call<int> fast() => p.mutate(token, (_) async {
+      Call<int, int> fast() => p.mutate(token, (_) async {
         return 1;
       }, concurrency: Concurrency.dropLatest);
 
@@ -3261,12 +3264,12 @@ void main() {
         states.add(next);
       });
 
-      Call<int> slow() => p.mutate(token, (ref) async {
+      Call<int, int> slow() => p.mutate(token, (ref) async {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         return 1;
       }, concurrency: Concurrency.restart);
 
-      Call<int> fast() => p.mutate(token, (ref) async {
+      Call<int, int> fast() => p.mutate(token, (ref) async {
         await Future<void>.delayed(const Duration(milliseconds: 5));
         return 2;
       }, concurrency: Concurrency.restart);
@@ -3299,7 +3302,7 @@ void main() {
       }, fireImmediately: true);
 
       final completer = Completer<int>();
-      Call<int> pendingThenSuccess() => p.mutate(token, (_) async {
+      Call<int, int> pendingThenSuccess() => p.mutate(token, (_) async {
         return completer.future;
       }, concurrency: Concurrency.concurrent);
 
@@ -3327,7 +3330,7 @@ void main() {
         states.add(next.runtimeType.toString());
       }, fireImmediately: true);
 
-      Call<int> fail() => p.mutate(token, (_) async {
+      Call<int, int> fail() => p.mutate(token, (_) async {
         await Future<void>.delayed(Duration.zero);
         throw StateError('boom');
       }, concurrency: Concurrency.concurrent);
@@ -3430,35 +3433,35 @@ final class _ArgsProvider extends Provider<int> {
       : super.args((map, list));
 
   @override
-  int build(Ref ref) => 0;
+  int build(Ref<int> ref) => 0;
 }
 
 final class _RecordPositionalProvider extends Provider<int> {
   _RecordPositionalProvider(super.args) : super.args();
 
   @override
-  int build(Ref ref) => 0;
+  int build(Ref<int> ref) => 0;
 }
 
 final class _RecordNamedProvider extends Provider<int> {
   _RecordNamedProvider(super.args) : super.args();
 
   @override
-  int build(Ref ref) => 0;
+  int build(Ref<int> ref) => 0;
 }
 
 final class _RecordEmptyProvider extends Provider<int> {
   _RecordEmptyProvider(super.args) : super.args();
 
   @override
-  int build(Ref ref) => 0;
+  int build(Ref<int> ref) => 0;
 }
 
 final class _RecordMixedProvider extends Provider<int> {
   _RecordMixedProvider(super.args) : super.args();
 
   @override
-  int build(Ref ref) => 0;
+  int build(Ref<int> ref) => 0;
 }
 
 final class _FamilyProvider extends Provider<int> {
@@ -3468,7 +3471,7 @@ final class _FamilyProvider extends Provider<int> {
   static final Map<int, int> builds = {};
 
   @override
-  int build(Ref ref) {
+  int build(Ref<int> ref) {
     builds[id] = (builds[id] ?? 0) + 1;
     return id;
   }
@@ -3481,7 +3484,7 @@ final class _AsyncFamilyProvider extends AsyncProvider<int> {
   static final Map<int, int> builds = {};
 
   @override
-  FutureOr<int> build(Ref ref) {
+  FutureOr<int> build(Ref<AsyncValue<int>> ref) {
     builds[id] = (builds[id] ?? 0) + 1;
     return id;
   }

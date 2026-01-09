@@ -2875,7 +2875,7 @@ class _InvokeHost extends ConsumerStatefulWidget {
 }
 
 class _InvokeHostState extends ConsumerState<_InvokeHost> {
-  Future<int> setTo(int value) => ref.invoke<int>(
+  Future<int> setTo(int value) => ref.invoke(
         widget.provider.mutate(
           widget.token,
           (ref) async {
@@ -2885,7 +2885,7 @@ class _InvokeHostState extends ConsumerState<_InvokeHost> {
         ),
       );
 
-  Future<int> setAfter(Duration delay, int value) => ref.invoke<int>(
+  Future<int> setAfter(Duration delay, int value) => ref.invoke(
         widget.provider.mutate(
           widget.token,
           (ref) async {

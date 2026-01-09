@@ -171,7 +171,7 @@ class UserProvider extends AsyncProvider<User?> {
   UserProvider() : super.args(null);
 
   @override
-  FutureOr<User?> build(Ref ref) async {
+  FutureOr<User?> build(Ref<AsyncValue<User?>> ref) async {
     final api = ref.watch(apiProvider);
     return api.me();
   }
@@ -179,8 +179,8 @@ class UserProvider extends AsyncProvider<User?> {
   // 1) ミューテーショントークン（監視用）
   late final renameMut = mutation<void>(#rename);
 
-  // 2) 実行本体（Call<void> を返す）
-  Call<void> rename(String newName) => mutate(
+  // 2) 実行本体（Call<void, AsyncValue<User?>> を返す）
+  Call<void, AsyncValue<User?>> rename(String newName) => mutate(
         renameMut,
         (ref) async {
           // 楽観更新
@@ -272,14 +272,15 @@ class ProductProvider extends AsyncProvider<List<Product>> {
   final String search;
 
   @override
-  FutureOr<List<Product>> build(Ref ref) async {
+  FutureOr<List<Product>> build(Ref<AsyncValue<List<Product>>> ref) async {
     final api = ref.watch(apiProvider);
     return api.search(q: search);
   }
 
   // 引数付きプロバイダでも、ミューテーションには一意なシンボルが必要
   late final addAllMut = mutation<void>(#addAllToCart);
-  Call<void> addAllToCart() => mutate(addAllMut, (ref) async { /* ... */ });
+  Call<void, AsyncValue<List<Product>>> addAllToCart() =>
+      mutate(addAllMut, (ref) async { /* ... */ });
 }
 
 // 使い方
@@ -304,7 +305,7 @@ class ProductById extends Provider<Product> {
   final String id;
 
   @override
-  Product build(Ref ref) {
+  Product build(Ref<Product> ref) {
     final repo = ref.watch(productRepoProvider);
     return repo.fetch(id);
   }
@@ -342,7 +343,7 @@ class ProductProvider extends AsyncProvider<List<Product>> {
   static final fallback = Scope<ProductProvider>.required('product.fallback');
 
   @override
-  FutureOr<List<Product>> build(Ref ref) async { /* ... */ }
+  FutureOr<List<Product>> build(Ref<AsyncValue<List<Product>>> ref) async { /* ... */ }
 }
 
 // ProviderScope で注入
@@ -479,7 +480,7 @@ class ProductById extends Provider<Product> {
   final String id;
 
   @override
-  Product build(Ref ref) {
+  Product build(Ref<Product> ref) {
     final repo = ref.watch(productRepoProvider);
     return repo.fetch(id);
   }
@@ -578,12 +579,12 @@ class UserProvider extends AsyncProvider<User?> {
   UserProvider() : super.args(null);
 
   @override
-  FutureOr<User?> build(Ref ref) async {
+  FutureOr<User?> build(Ref<AsyncValue<User?>> ref) async {
     return ref.watch(apiProvider).me();
   }
 
   late final renameMut = mutation<void>(#rename);
-  Call<void> rename(String name) => mutate(
+  Call<void, AsyncValue<User?>> rename(String name) => mutate(
         renameMut,
         (ref) async {
           final cur = ref.watch(this).valueOrNull;

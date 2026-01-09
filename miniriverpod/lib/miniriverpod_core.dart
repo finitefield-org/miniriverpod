@@ -236,7 +236,7 @@ extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
       return ProviderOverride<S>(this, override());
     }
     if (this is AsyncProvider) {
-      if (override is FutureOr<dynamic> Function(Ref)) {
+      if (override is FutureOr<dynamic> Function(Ref<AsyncValue<dynamic>>)) {
         return ProviderOverride<S>(
           this,
           AsyncProvider<dynamic>(
@@ -257,7 +257,7 @@ extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
         );
       }
     }
-    if (override is S Function(Ref ref)) {
+    if (override is S Function(Ref<S> ref)) {
       if (this is Provider<S>) {
         return ProviderOverride<S>(
           this,
@@ -271,11 +271,11 @@ extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
       if (this is AsyncProvider) {
         return ProviderOverride<S>(
           this,
-          AsyncProvider<dynamic>(
+          Provider<S>(
             (ref) => override(ref),
             autoDispose: autoDispose,
             autoDisposeDelay: autoDisposeDelay,
-          ) as ProviderBase<S>,
+          ),
         );
       }
     }
@@ -293,11 +293,11 @@ extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
       if (this is AsyncProvider) {
         return ProviderOverride<S>(
           this,
-          AsyncProvider<dynamic>(
+          Provider<S>(
             (_) => override(),
             autoDispose: autoDispose,
             autoDisposeDelay: autoDisposeDelay,
-          ) as ProviderBase<S>,
+          ),
         );
       }
     }
@@ -308,7 +308,9 @@ extension ProviderOverrideCompat<S, P extends ProviderBase<S>> on P {
     return overrideWith((_) => value);
   }
 
-  ProviderOverride<S> overrideWithBuild(S Function(Ref ref, P notifier) builder) {
+  ProviderOverride<S> overrideWithBuild(
+    S Function(Ref<S> ref, P notifier) builder,
+  ) {
     return overrideWith((ref) => builder(ref, this));
   }
 }
@@ -321,7 +323,7 @@ extension AsyncProviderOverrideCompat<T> on AsyncProvider<T> {
     if (override is ProviderBase<AsyncValue<T>> Function()) {
       return ProviderOverride<AsyncValue<T>>(this, override());
     }
-    if (override is FutureOr<T> Function(Ref)) {
+    if (override is FutureOr<T> Function(Ref<AsyncValue<T>>)) {
       return ProviderOverride<AsyncValue<T>>(
         this,
         AsyncProvider<T>(
@@ -356,7 +358,8 @@ extension AsyncProviderOverrideCompat<T> on AsyncProvider<T> {
   }
 
   ProviderOverride<AsyncValue<T>> overrideWithBuild(
-    AsyncValue<T> Function(Ref ref, AsyncProvider<T> notifier) builder,
+    AsyncValue<T> Function(Ref<AsyncValue<T>> ref, AsyncProvider<T> notifier)
+        builder,
   ) {
     return ProviderOverride<AsyncValue<T>>(
       this,
@@ -377,7 +380,7 @@ final class _NotifierProvider<P extends ProviderBase<S>, S> extends Provider<P> 
   final ProviderKey _originKey;
 
   @override
-  P build(Ref ref) {
+  P build(Ref<P> ref) {
     ref.container._ensureNode(_origin);
     final provider = ref.container._providers[_originKey];
     if (provider is P) {
@@ -393,7 +396,7 @@ final class _NotifierProvider<P extends ProviderBase<S>, S> extends Provider<P> 
 class Provider<T> extends ProviderBase<T> {
   /// Riverpod互換: Provider((ref) => value, autoDispose: ...)
   Provider(
-    T Function(Ref ref) builder, {
+    T Function(Ref<T> ref) builder, {
     bool autoDispose = false,
     Duration autoDisposeDelay = Duration.zero,
     String? name,
@@ -414,7 +417,7 @@ class Provider<T> extends ProviderBase<T> {
        _autoDisposeDelay = autoDisposeDelay,
        _name = name;
 
-  final T Function(Ref ref)? _builder;
+  final T Function(Ref<T> ref)? _builder;
   final bool _autoDispose;
   final Duration _autoDisposeDelay;
   final String? _name;
@@ -432,7 +435,9 @@ class Provider<T> extends ProviderBase<T> {
   @override
   String? get name => _name ?? super.name;
 
-  T build(Ref ref) {
+  T _buildWithCore(_RefCore core) => build(Ref<T>._(core));
+
+  T build(Ref<T> ref) {
     final b = _builder;
     if (b == null) {
       throw UnimplementedError(
@@ -443,19 +448,19 @@ class Provider<T> extends ProviderBase<T> {
   }
 
   // --- mutation helpers ---
-  Call<R> run<R>(Future<R> Function(Ref ref) body) =>
-      _RunCall<R>(this, body, (container) => container.read<T>(this));
+  Call<R, T> run<R>(Future<R> Function(Ref<T> ref) body) =>
+      _RunCall<R, T>(this, body, (container) => container.read<T>(this));
 
   MutationToken<R> mutation<R>([Symbol? symbol]) => MutationToken<R>(
     owner: this,
     symbol: symbol ?? Symbol('$runtimeType#${R.runtimeType}'),
   );
 
-  Call<R> mutate<R>(
+  Call<R, T> mutate<R>(
     MutationToken<R> token,
-    Future<R> Function(Ref ref) body, {
+    Future<R> Function(Ref<T> ref) body, {
     Concurrency concurrency = Concurrency.concurrent,
-  }) => _MutateCall<R>(
+  }) => _MutateCall<R, T>(
     this,
     token,
     body,
@@ -478,7 +483,7 @@ class _FutureProvider<T> extends Provider<Future<T>> {
   final AsyncProvider<T> _origin;
 
   @override
-  Future<T> build(Ref ref) {
+  Future<T> build(Ref<Future<T>> ref) {
     final av = ref.watch(_origin);
     if (av case AsyncData<T>(:final value, :final isRefreshing)
         when !isRefreshing) {
@@ -512,7 +517,7 @@ class _FutureProvider<T> extends Provider<Future<T>> {
 class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
   /// Riverpod互換: AsyncProvider((ref) async => value, autoDispose: ...)
   AsyncProvider(
-    FutureOr<T> Function(Ref ref) builder, {
+    FutureOr<T> Function(Ref<AsyncValue<T>> ref) builder, {
     bool autoDispose = false,
     Duration autoDisposeDelay = Duration.zero,
     String? name,
@@ -533,7 +538,7 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
        _autoDisposeDelay = autoDisposeDelay,
        _name = name;
 
-  final FutureOr<T> Function(Ref ref)? _builder;
+  final FutureOr<T> Function(Ref<AsyncValue<T>> ref)? _builder;
   final bool _autoDispose;
   final Duration _autoDisposeDelay;
   final String? _name;
@@ -551,7 +556,10 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
   @override
   String? get name => _name ?? super.name;
 
-  FutureOr<T> build(Ref ref) {
+  FutureOr<T> _buildWithCore(_RefCore core) =>
+      build(Ref<AsyncValue<T>>._(core));
+
+  FutureOr<T> build(Ref<AsyncValue<T>> ref) {
     final b = _builder;
     if (b == null) {
       throw UnimplementedError(
@@ -574,7 +582,9 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
       AsyncError<T>(e, st, previous: previous);
 
   // --- mutation helpers ---
-  Call<R> run<R>(Future<R> Function(Ref ref) body) => _RunCall<R>(
+  Call<R, AsyncValue<T>> run<R>(
+    Future<R> Function(Ref<AsyncValue<T>> ref) body,
+  ) => _RunCall<R, AsyncValue<T>>(
     this,
     body,
     (container) => container.read<AsyncValue<T>>(this),
@@ -585,11 +595,11 @@ class AsyncProvider<T> extends ProviderBase<AsyncValue<T>> {
     symbol: symbol ?? Symbol('$runtimeType#${R.runtimeType}'),
   );
 
-  Call<R> mutate<R>(
+  Call<R, AsyncValue<T>> mutate<R>(
     MutationToken<R> token,
-    Future<R> Function(Ref ref) body, {
+    Future<R> Function(Ref<AsyncValue<T>> ref) body, {
     Concurrency concurrency = Concurrency.concurrent,
-  }) => _MutateCall<R>(
+  }) => _MutateCall<R, AsyncValue<T>>(
     this,
     token,
     body,
@@ -679,20 +689,20 @@ final class MutationToken<T> extends ProviderBase<MutationState<T>> {
   MutationState<T> initialState() => IdleMutationState<T>();
 }
 
-abstract class Call<R> {
-  ProviderBase<dynamic> get owner;
-  Future<R> Function(Ref ref) get body;
+abstract class Call<R, State> {
+  ProviderBase<State> get owner;
+  Future<R> Function(Ref<State> ref) get body;
   MutationToken<R>? get token;
   Concurrency get concurrency;
   void ensureOwner(ProviderContainer container);
 }
 
-final class _RunCall<R> implements Call<R> {
+final class _RunCall<R, State> implements Call<R, State> {
   _RunCall(this.owner, this.body, this._ensureOwner);
   @override
-  final ProviderBase<dynamic> owner;
+  final ProviderBase<State> owner;
   @override
-  final Future<R> Function(Ref ref) body;
+  final Future<R> Function(Ref<State> ref) body;
   final void Function(ProviderContainer container) _ensureOwner;
   @override
   MutationToken<R>? get token => null;
@@ -702,7 +712,7 @@ final class _RunCall<R> implements Call<R> {
   void ensureOwner(ProviderContainer container) => _ensureOwner(container);
 }
 
-final class _MutateCall<R> implements Call<R> {
+final class _MutateCall<R, State> implements Call<R, State> {
   _MutateCall(
     this.owner,
     this.token,
@@ -711,11 +721,11 @@ final class _MutateCall<R> implements Call<R> {
     required void Function(ProviderContainer container) ensureOwner,
   }) : _ensureOwner = ensureOwner;
   @override
-  final ProviderBase<dynamic> owner;
+  final ProviderBase<State> owner;
   @override
   final MutationToken<R> token;
   @override
-  final Future<R> Function(Ref ref) body;
+  final Future<R> Function(Ref<State> ref) body;
   @override
   final Concurrency concurrency;
   final void Function(ProviderContainer container) _ensureOwner;
@@ -962,6 +972,7 @@ class ProviderContainer {
   final Map<Object, Object?> _cache = {};
   final Map<Scope<dynamic>, dynamic> _scopes = {};
   final Map<ProviderKey, ProviderBase<dynamic>> _providerOverrides = {};
+  final Map<ProviderKey, void Function(bool keepPrevious)> _invalidators = {};
   late final List<ProviderObserver> _observers;
   bool _isDisposed = false;
 
@@ -988,7 +999,7 @@ class ProviderContainer {
     bool fireImmediately = false,
   }) {
     _checkNotDisposed();
-    final n = _ensureNode(provider);
+    final _Node<dynamic> n = _ensureNode(provider);
     n.addWatcher(this);
     S? previous;
     var first = true;
@@ -1007,9 +1018,9 @@ class ProviderContainer {
     }
 
     late final StreamSubscription sub;
-    if (n is _SyncNode<dynamic>) {
+    if (n is _SyncNode) {
       sub = n._controller.stream.listen(handleNext);
-    } else if (n is _AsyncNode<dynamic>) {
+    } else if (n is _AsyncNode) {
       sub = n._controller.stream.listen(handleNext);
     } else {
       throw StateError('Unknown node type');
@@ -1030,6 +1041,13 @@ class ProviderContainer {
   /// ---- invalidate / refresh ----
 
   void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) {
+    _invalidateTyped(provider, keepPrevious: keepPrevious);
+  }
+
+  void _invalidateTyped(
+    ProviderBase<dynamic> provider, {
+    bool keepPrevious = true,
+  }) {
     _checkNotDisposed();
     final actualProvider = _providerOverrides[provider.key] ?? provider;
     _Node<dynamic>? node = _nodes[provider.key];
@@ -1043,13 +1061,16 @@ class ProviderContainer {
     node ??= _ensureNode(provider);
 
     if (actualProvider is Provider) {
-      _rebuildSync(actualProvider as Provider<dynamic>, node as _SyncNode<dynamic>);
+      _rebuildSync(
+        actualProvider as Provider<dynamic>,
+        node as _SyncNode,
+      );
       return;
     }
 
     if (actualProvider is AsyncProvider) {
-      final asyncNode = node as _AsyncNode<dynamic>;
-      final ap = actualProvider as AsyncProvider<dynamic>;
+      final asyncNode = node as _AsyncNode;
+      final ap = actualProvider as dynamic;
 
       final cur = asyncNode.state;
       final prev = (cur is AsyncValue) ? cur.valueOrNull : null;
@@ -1067,10 +1088,10 @@ class ProviderContainer {
       }
 
       final deps = <ProviderKey>{};
-      final ref = Ref._(this, provider.key, depsCollector: deps);
+      final ref = _RefCore._(this, provider.key, depsCollector: deps);
       final buildId = ++asyncNode._buildId;
       try {
-        final res = ap.build(ref);
+        final res = ap._buildWithCore(ref);
 
         if (res is Future) {
           res.then(
@@ -1110,7 +1131,7 @@ class ProviderContainer {
   T refresh<T>(Provider<T> provider) {
     _checkNotDisposed();
     final actualProvider = _providerOverrides[provider.key] ?? provider;
-    final node = _ensureNode(provider) as _SyncNode<dynamic>;
+    final node = _ensureNode(provider) as _SyncNode;
     return _rebuildSync(actualProvider as Provider<dynamic>, node) as T;
   }
 
@@ -1120,8 +1141,7 @@ class ProviderContainer {
   }) {
     _checkNotDisposed();
     final actualProvider = _providerOverrides[provider.key] ?? provider;
-    final node =
-        _ensureNode(provider) as _AsyncNode<dynamic>;
+    final node = _ensureNode(provider) as _AsyncNode;
     final prev = (node.state as AsyncValue<dynamic>).valueOrNull;
 
     node.runDisposers();
@@ -1136,10 +1156,14 @@ class ProviderContainer {
     }
 
     final deps = <ProviderKey>{};
-    final ref = Ref._(this, provider.key, depsCollector: deps);
+    final ref = _RefCore._(
+      this,
+      provider.key,
+      depsCollector: deps,
+    );
     final buildId = ++node._buildId;
     try {
-      final res = (actualProvider as AsyncProvider<T>).build(ref);
+      final res = (actualProvider as AsyncProvider<T>)._buildWithCore(ref);
       if (res is Future<T>) {
         return res.then(
           (value) {
@@ -1177,32 +1201,34 @@ class ProviderContainer {
 
   /// ---- Mutation / Concurrency ----
 
-  Future<R> invoke<R>(Call<R> call) async {
+  Future<R> invoke<R, State>(Call<R, State> call) async {
     _checkNotDisposed();
     final tok = call.token;
     // token を持たない run() は従来通り
     if (tok == null) {
-      return _executeSimple<R>(call);
+      return _executeSimple<R, State>(call);
     }
 
     final key = _mutationKey(tok);
     switch (call.concurrency) {
       case Concurrency.concurrent:
-        return _executeSimple<R>(call); // トラッキングなし
+        return _executeSimple<R, State>(call); // トラッキングなし
       case Concurrency.queue:
-        return _enqueue<R>(key, call);
+        return _enqueue<R, State>(key, call);
       case Concurrency.restart:
-        return _restart<R>(key, call);
+        return _restart<R, State>(key, call);
       case Concurrency.dropLatest:
-        return _dropLatest<R>(key, call);
+        return _dropLatest<R, State>(key, call);
     }
   }
 
   // ---- concurrent: 今まで通り即実行（MutationStateはその都度上書き） ----
-  Future<R> _executeSimple<R>(Call<R> call) async {
+  Future<R> _executeSimple<R, State>(Call<R, State> call) async {
     call.ensureOwner(this);
     final tok = call.token;
-    final ref = Ref._(this, call.owner.key); // 追跡なし
+    final ref = Ref<State>._(
+      _RefCore._(this, call.owner.key),
+    ); // 追跡なし
 
     if (tok != null) _setMutation<R>(tok, PendingMutationState<R>());
 
@@ -1217,10 +1243,12 @@ class ProviderContainer {
   }
 
   // ---- queue: FIFOで直列実行 ----
-  Future<R> _enqueue<R>(String key, Call<R> call) {
+  Future<R> _enqueue<R, State>(String key, Call<R, State> call) {
     final state = _stateFor(key);
     final completer = Completer<R>();
-    state.queue.add(_QueuedCall<R>(call, completer)); // ★ R を保ったまま格納
+    state.queue.add(
+      _QueuedCall<R, State>(call, completer),
+    ); // ★ R を保ったまま格納
     _startNextIfIdle(key);
     return completer.future;
   }
@@ -1243,7 +1271,7 @@ class ProviderContainer {
   }
 
   // ---- restart: 既存実行をキャンセル扱い、新しいものだけ実行 ----
-  Future<R> _restart<R>(String key, Call<R> call) {
+  Future<R> _restart<R, State>(String key, Call<R, State> call) {
     final state = _stateFor(key);
 
     // 実行中を「無効化」 (= runId差し替え)。キューは破棄（Dropped）
@@ -1258,35 +1286,41 @@ class ProviderContainer {
     final runId = ++state.nextRunId;
     state.active = _Active(runId);
 
-    return _executeTracked<R>(key, runId, call).whenComplete(() {
+    return _executeTracked<R, State>(key, runId, call).whenComplete(() {
       final st = _stateFor(key);
       if (st.active?.runId == runId) st.active = null;
     });
   }
 
   // ---- dropLatest: 実行中なら捨てる ----
-  Future<R> _dropLatest<R>(String key, Call<R> call) {
+  Future<R> _dropLatest<R, State>(String key, Call<R, State> call) {
     final state = _stateFor(key);
     if (state.active != null) {
       return Future<R>.error(DroppedMutation('dropLatest: busy'));
     }
     final runId = ++state.nextRunId;
     state.active = _Active(runId);
-    return _executeTracked<R>(key, runId, call).whenComplete(() {
+    return _executeTracked<R, State>(key, runId, call).whenComplete(() {
       final st = _stateFor(key);
       if (st.active?.runId == runId) st.active = null;
     });
   }
 
   /// 実行（tracked版）: runId が current のときだけ MutationState を更新
-  Future<R> _executeTracked<R>(String key, int runId, Call<R> call) async {
+  Future<R> _executeTracked<R, State>(
+    String key,
+    int runId,
+    Call<R, State> call,
+  ) async {
     call.ensureOwner(this);
     final tok = call.token!;
-    final ref = Ref._(
-      this,
-      call.owner.key,
-      mutationKey: key,
-      runId: runId,
+    final ref = Ref<State>._(
+      _RefCore._(
+        this,
+        call.owner.key,
+        mutationKey: key,
+        runId: runId,
+      ),
     );
 
     // 開始 -> Pending
@@ -1358,6 +1392,7 @@ class ProviderContainer {
     _providers.clear();
     _dependencies.clear();
     _dependents.clear();
+    _invalidators.clear();
   }
 
   void _checkNotDisposed() {
@@ -1380,8 +1415,8 @@ class ProviderContainer {
     // --- Provider（同期） ---
     if (actualProvider is Provider) {
       final deps = <ProviderKey>{};
-      final ref = Ref._(this, key, depsCollector: deps);
-      final value = (actualProvider as Provider<dynamic>).build(ref);
+      final ref = _RefCore._(this, key, depsCollector: deps);
+      final value = (actualProvider as Provider<dynamic>)._buildWithCore(ref);
       final node = _SyncNode<dynamic>(
         key,
         value,
@@ -1391,6 +1426,7 @@ class ProviderContainer {
 
       // 登録 & pending onDispose を移送
       _providers[key] = actualProvider;
+      _registerInvalidator(key, actualProvider);
       _nodes[provider.key] = node;
       _attachPendingKeepAlives(key, node);
       _attachPendingKeepAlives(key, node);
@@ -1414,7 +1450,7 @@ class ProviderContainer {
 
     // --- AsyncProvider（非同期） ---
     if (actualProvider is AsyncProvider) {
-      final ap = actualProvider as AsyncProvider<dynamic>;
+      final ap = actualProvider as dynamic;
       final node = _AsyncNode<dynamic>(
         key,
         ap.makeLoading(null), // 初期値は型付き Loading
@@ -1424,6 +1460,7 @@ class ProviderContainer {
 
       // 先に登録（buildAsync内から onDispose/emit を安全に呼べる）
       _providers[key] = actualProvider;
+      _registerInvalidator(key, actualProvider);
       _nodes[provider.key] = node;
       final pend = _pendingDisposers.remove(provider.key);
       if (pend != null) {
@@ -1442,10 +1479,10 @@ class ProviderContainer {
 
       // buildAsyncを実行
       final deps = <ProviderKey>{};
-      final ref = Ref._(this, key, depsCollector: deps);
+      final ref = _RefCore._(this, key, depsCollector: deps);
       final buildId = ++node._buildId;
       try {
-        final res = ap.build(ref);
+        final res = ap._buildWithCore(ref);
         if (res is Future) {
           res.then(
             (value) {
@@ -1495,6 +1532,7 @@ class ProviderContainer {
       node.addDispose(sub.cancel);
 
       _providers[provider.key] = provider;
+      _registerInvalidator(provider.key, provider);
       _nodes[provider.key] = node;
       _attachPendingKeepAlives(provider.key, node);
       _attachDependencyListener(provider.key, node);
@@ -1518,12 +1556,12 @@ class ProviderContainer {
     throw UnsupportedError('Unknown provider type: ${provider.runtimeType}');
   }
 
-  T _rebuildSync<T>(Provider<dynamic> provider, _SyncNode<T> node) {
+  dynamic _rebuildSync(Provider<dynamic> provider, _SyncNode node) {
     node.runDisposers();
     _attachDependencyListener(provider.key, node);
     final deps = <ProviderKey>{};
-    final ref = Ref._(this, provider.key, depsCollector: deps);
-    final value = provider.build(ref) as T;
+    final ref = _RefCore._(this, provider.key, depsCollector: deps);
+    final value = provider._buildWithCore(ref);
     node.state = value;
     _setDependencies(provider.key, deps);
     return value;
@@ -1578,6 +1616,7 @@ class ProviderContainer {
     final node = _nodes.remove(key);
     node?.dispose();
     _clearDependencies(key);
+    _invalidators.remove(key);
     final provider = _providers[key];
     if (provider is MutationToken) {
       final mutKey = _mutationKey(provider);
@@ -1626,20 +1665,18 @@ class ProviderContainer {
       return;
     }
     for (final depKey in dependents.toList()) {
-      final provider = _providers[depKey];
-      if (provider != null) {
-        invalidate(provider, keepPrevious: true);
-      }
+      final invalidate = _invalidators[depKey];
+      invalidate?.call(true);
     }
   }
 
-  void _attachDependencyListener<S>(ProviderKey key, _Node<S> node) {
+  void _attachDependencyListener(ProviderKey key, _Node<dynamic> node) {
     StreamSubscription? sub;
-    if (node is _SyncNode<S>) {
+    if (node is _SyncNode) {
       sub = node._controller.stream.listen((_) {
         _notifyDependents(key);
       });
-    } else if (node is _AsyncNode<S>) {
+    } else if (node is _AsyncNode) {
       sub = node._controller.stream.listen((_) {
         _notifyDependents(key);
       });
@@ -1689,6 +1726,12 @@ class ProviderContainer {
     }
   }
 
+  void _registerInvalidator(ProviderKey key, ProviderBase<dynamic> provider) {
+    _invalidators[key] = (keepPrevious) {
+      _invalidateTyped(provider, keepPrevious: keepPrevious);
+    };
+  }
+
   KeepAliveLink _keepAlive(ProviderKey key) {
     final node = _nodes[key];
     if (node == null) {
@@ -1724,15 +1767,15 @@ abstract class _QueuedOp {
 }
 
 /// 元の型 R を保持したまま動く queue 要素
-final class _QueuedCall<R> implements _QueuedOp {
+final class _QueuedCall<R, State> implements _QueuedOp {
   _QueuedCall(this.call, this.completer);
-  final Call<R> call;
+  final Call<R, State> call;
   final Completer<R> completer;
 
   @override
   Future<void> run(ProviderContainer c, String key, int runId) async {
     try {
-      final v = await c._executeTracked<R>(key, runId, call);
+      final v = await c._executeTracked<R, State>(key, runId, call);
       if (!completer.isCompleted) completer.complete(v);
     } catch (e, st) {
       if (!completer.isCompleted) completer.completeError(e, st);
@@ -1747,9 +1790,9 @@ final class _QueuedCall<R> implements _QueuedOp {
   }
 }
 
-/// Ref: Provider実行/ミューテーション実行の文脈
-class Ref {
-  Ref._(
+/// Ref: Provider実行/ミューテーション実行の文脈（内部コア）
+final class _RefCore {
+  _RefCore._(
     this.container,
     this._ownerKey, {
     String? mutationKey,
@@ -1790,6 +1833,7 @@ class Ref {
     _depsCollector?.add(provider.key);
     return container.read(provider);
   }
+
   S read<S>(ProviderBase<S> provider) => container.read(provider);
 
   /// Provider の変更をサブスクライブ（`Ref` のライフサイクルで自動キャンセル）
@@ -1797,8 +1841,7 @@ class Ref {
     ProviderBase<S> provider,
     void Function(S? previous, S next) onData, {
     bool fireImmediately = false,
-  }
-  ) {
+  }) {
     final sub = container.listen<S>(
       provider,
       (prev, next) {
@@ -1867,7 +1910,7 @@ class Ref {
   }
 
   // ---- ミューテーション実行（糖衣） ----
-  Future<R> invoke<R>(Call<R> call) => container.invoke(call);
+  Future<R> invoke<R, S>(Call<R, S> call) => container.invoke(call);
 
   // ---- cache/deps（簡易） ----
   T? cache<T>(Object key) => container._cache[key] as T?;
@@ -1902,4 +1945,55 @@ class Ref {
 
 final class _RefLifecycle {
   bool mounted = true;
+}
+
+/// Ref: Provider実行/ミューテーション実行の文脈（公開API）
+class Ref<State> {
+  Ref._(this._core);
+
+  final _RefCore _core;
+
+  ProviderContainer get container => _core.container;
+  bool get isCancelled => _core.isCancelled;
+  bool get mounted => _core.mounted;
+
+  void checkCancelled() => _core.checkCancelled();
+
+  S watch<S>(ProviderBase<S> provider) => _core.watch(provider);
+  S read<S>(ProviderBase<S> provider) => _core.read(provider);
+
+  void listen<S>(
+    ProviderBase<S> provider,
+    void Function(S? previous, S next) onData, {
+    bool fireImmediately = false,
+  }) => _core.listen(
+    provider,
+    onData,
+    fireImmediately: fireImmediately,
+  );
+
+  State get state => _core.state as State;
+  set state(State value) => _core.state = value;
+
+  void emit<T>(Stream<T> stream) => _core.emit(stream);
+
+  Future<R> invoke<R, S>(Call<R, S> call) => _core.invoke(call);
+
+  T? cache<T>(Object key) => _core.cache<T>(key);
+  void cacheSet<T>(Object key, T value) => _core.cacheSet(key, value);
+
+  T scope<T>(Scope<T> s) => _core.scope(s);
+
+  void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true}) =>
+      _core.invalidate(provider, keepPrevious: keepPrevious);
+
+  T refresh<T>(Provider<T> provider) => _core.refresh(provider);
+
+  Future<T> refreshValue<T>(
+    AsyncProvider<T> provider, {
+    bool keepPrevious = true,
+  }) => _core.refreshValue(provider, keepPrevious: keepPrevious);
+
+  void onDispose(void Function() cb) => _core.onDispose(cb);
+  KeepAliveLink keepAlive() => _core.keepAlive();
 }

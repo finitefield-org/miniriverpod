@@ -414,7 +414,7 @@ abstract class WidgetRef {
   S watch<S>(ProviderBase<S> provider);
   S read<S>(ProviderBase<S> provider);
 
-  Future<R> invoke<R>(Call<R> call);
+  Future<R> invoke<R, S>(Call<R, S> call);
 
   T scope<T>(Scope<T> token);
 
@@ -460,7 +460,7 @@ class _WidgetRefImpl implements WidgetRef {
   S read<S>(ProviderBase<S> provider) => container.read(provider);
 
   @override
-  Future<R> invoke<R>(Call<R> call) => container.invoke(call);
+  Future<R> invoke<R, S>(Call<R, S> call) => container.invoke(call);
 
   @override
   T scope<T>(Scope<T> token) => container.getScope(token);
