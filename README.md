@@ -1,6 +1,6 @@
 # mini_riverpod — Usage Guide
 
-> **日本語版**: [README.md](miniriverpod/README.md)
+> **日本語版**: [README-JA.md](miniriverpod/README-JA.md)
 
 > **mini_riverpod** is a lightweight reimplementation of the Riverpod experience.  
 > It avoids complaints like "too many options / codegen required" and consists of a **single-file core** and a **thin Flutter binding**.

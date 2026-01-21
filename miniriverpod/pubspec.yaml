@@ -1,7 +1,8 @@
 name: miniriverpod
-description: "A new Flutter package project."
+description: "A lightweight reimplementation of the Riverpod experience. No code generation required for family/mutations/concurrency control."
 version: 0.0.1
-homepage:
+homepage: https://github.com/finitefield-org/miniriverpod
+repository: https://github.com/finitefield-org/miniriverpod
 
 environment:
   sdk: ^3.10.0

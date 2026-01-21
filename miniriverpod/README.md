@@ -1,61 +1,63 @@
 # mini_riverpod — Usage Guide
 
-> **mini_riverpod** は、Riverpod の体験を簡潔に再設計した軽量実装です。  
-> “オプションが多すぎる / codegen が必要” といった不満を避けつつ、**1ファイルで完結**するコアと、**Flutter 用の薄いバインディング**で構成されています。
+> **日本語版**: [README-JA.md](README-JA.md)
 
-- **非コード生成**：family/ミューテーション/並行実行制御までコード生成不要  
-- **API の簡素化**：`ref.invoke(provider.method())` で更新、`Scope` による簡易 DI  
-- **Future/Stream 統合**：`AsyncProvider` ひとつで `Future` と `Stream` を扱い、再購読/破棄も厳密管理  
-- **autoDispose**：未購読時に自動破棄（遅延可）  
-- **並行実行制御**：`concurrent / queue / restart / dropLatest` を標準でサポート
+> **mini_riverpod** is a lightweight reimplementation of the Riverpod experience.  
+> It avoids complaints like "too many options / codegen required" and consists of a **single-file core** and a **thin Flutter binding**.
+
+- **No code generation**: No codegen needed for family/mutations/concurrency control  
+- **Simplified API**: Update with `ref.invoke(provider.method())`, simple DI with `Scope`  
+- **Future/Stream integration**: Handle both `Future` and `Stream` with a single `AsyncProvider`, with strict subscription/disposal management  
+- **autoDispose**: Auto-dispose when unsubscribed (with delay option)  
+- **Concurrency control**: Standard support for `concurrent / queue / restart / dropLatest`
 
 ---
 
-## 目次
+## Table of Contents
 
 - [mini\_riverpod — Usage Guide](#mini_riverpod--usage-guide)
-  - [目次](#目次)
-  - [最初の一歩](#最初の一歩)
-  - [Provider（同期）](#provider同期)
-  - [AsyncProvider（非同期/Future/Stream）](#asyncprovider非同期futurestream)
-    - [Future を返す](#future-を返す)
-    - [Stream を扱う（`ref.emit(stream)`）](#stream-を扱うrefemitstream)
-    - [`future` セレクタ](#future-セレクタ)
-  - [状態更新（ミューテーション）と並行制御](#状態更新ミューテーションと並行制御)
-    - [基本：`mutation` + `mutate` + `ref.invoke`](#基本mutation--mutate--refinvoke)
-    - [並行制御（Concurrency）](#並行制御concurrency)
+  - [Table of Contents](#table-of-contents)
+  - [First Steps](#first-steps)
+  - [Provider (Synchronous)](#provider-synchronous)
+  - [AsyncProvider (Asynchronous/Future/Stream)](#asyncprovider-asynchronousfuturestream)
+    - [Returning a Future](#returning-a-future)
+    - [Handling Streams (`ref.emit(stream)`)](#handling-streams-refemitstream)
+    - [`future` Selector](#future-selector)
+  - [State Updates (Mutations) and Concurrency Control](#state-updates-mutations-and-concurrency-control)
+    - [Basic: `mutation` + `mutate` + `ref.invoke`](#basic-mutation--mutate--refinvoke)
+    - [Concurrency Control](#concurrency-control)
   - [invalidate / refresh](#invalidate--refresh)
-  - [family（引数付き）= サブクラス + `args`](#family引数付き-サブクラス--args)
-    - [family 相当の override（テスト/DI）](#family-相当の-overrideテストdi)
-  - [Scope（DI/fallback）](#scopedifallback)
-  - [autoDispose / ライフサイクル](#autodispose--ライフサイクル)
-  - [Flutter 側 API](#flutter-側-api)
+  - [family (with parameters) = Subclass + `args`](#family-with-parameters--subclass--args)
+    - [family-like override (Testing/DI)](#family-like-override-testingdi)
+  - [Scope (DI/fallback)](#scope-difallback)
+  - [autoDispose / Lifecycle](#autodispose--lifecycle)
+  - [Flutter API](#flutter-api)
     - [ProviderScope](#providerscope)
-    - [Consumer（Builder 版）](#consumerbuilder-版)
-    - [ConsumerWidget（Riverpod 互換）](#consumerwidgetriverpod-互換)
-    - [ConsumerStatefulWidget / ConsumerState（Riverpod 互換）](#consumerstatefulwidget--consumerstateriverpod-互換)
-  - [テストの書き方](#テストの書き方)
-    - [純 Dart](#純-dart)
-      - [family 相当の override](#family-相当の-override)
-    - [Flutter ウィジェット](#flutter-ウィジェット)
-  - [移行ノート（Riverpod から）](#移行ノートriverpod-から)
-  - [トラブルシュート](#トラブルシュート)
-    - [「build 中の setState」例外](#build-中の-setstate例外)
-    - [Mutation の例外](#mutation-の例外)
-    - [ProviderObserver の通知範囲](#providerobserver-の通知範囲)
-    - [Stream の厳密破棄](#stream-の厳密破棄)
-    - [autoDispose のハマりどころ](#autodispose-のハマりどころ)
-  - [小さなサンプル（総合）](#小さなサンプル総合)
-  - [付録：主要 API 一覧](#付録主要-api-一覧)
-    - [コア](#コア)
+    - [Consumer (Builder version)](#consumer-builder-version)
+    - [ConsumerWidget (Riverpod compatible)](#consumerwidget-riverpod-compatible)
+    - [ConsumerStatefulWidget / ConsumerState (Riverpod compatible)](#consumerstatefulwidget--consumerstate-riverpod-compatible)
+  - [Writing Tests](#writing-tests)
+    - [Pure Dart](#pure-dart)
+      - [family-like override](#family-like-override)
+    - [Flutter Widgets](#flutter-widgets)
+  - [Migration Notes (from Riverpod)](#migration-notes-from-riverpod)
+  - [Troubleshooting](#troubleshooting)
+    - ["setState during build" Exception](#setstate-during-build-exception)
+    - [Mutation Exceptions](#mutation-exceptions)
+    - [ProviderObserver Notification Scope](#providerobserver-notification-scope)
+    - [Strict Stream Disposal](#strict-stream-disposal)
+    - [autoDispose Gotchas](#autodispose-gotchas)
+  - [Small Sample (Comprehensive)](#small-sample-comprehensive)
+  - [Appendix: Main API Reference](#appendix-main-api-reference)
+    - [Core](#core)
     - [Flutter](#flutter)
 
 ---
 
-## 最初の一歩
+## First Steps
 
 ```dart
-// 1) ProviderScope でアプリを包む
+// 1) Wrap your app with ProviderScope
 void main() {
   runApp(
     const ProviderScope(
@@ -64,10 +66,10 @@ void main() {
   );
 }
 
-// 2) Provider を定義
+// 2) Define a Provider
 final counterProvider = Provider<int>((ref) => 0);
 
-// 3) UI から watch
+// 3) Watch from UI
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
@@ -82,31 +84,31 @@ class MyApp extends ConsumerWidget {
 }
 ```
 
-* `Provider((ref) => ...)`（同期）
-* `AsyncProvider<T>((ref) async => ...)`（非同期）
-* UI からは `WidgetRef.watch(provider)` で購読します。
+* `Provider((ref) => ...)` (synchronous)
+* `AsyncProvider<T>((ref) async => ...)` (asynchronous)
+* From UI, subscribe with `WidgetRef.watch(provider)`.
 
 ---
 
-## Provider（同期）
+## Provider (Synchronous)
 
 ```dart
-/// 同期値を提供
+/// Provides a synchronous value
 final configProvider = Provider<Config>((ref) {
   return Config(apiBaseUrl: 'https://example.com');
 });
 
-/// 更新したい場合は Provider のメソッドで（後述の「ミューテーション」を参照）
+/// To update, use Provider methods (see "Mutations" below)
 ```
 
-* `Provider` のコンストラクタは **第一引数に builder 関数**を取ります。
-* `Provider.args()` を使うと **サブクラス化**してメソッドを持てます（後述）。
+* The `Provider` constructor takes a **builder function as the first argument**.
+* Using `Provider.args()` allows you to **subclass** and add methods (see below).
 
 ---
 
-## AsyncProvider（非同期/Future/Stream）
+## AsyncProvider (Asynchronous/Future/Stream)
 
-### Future を返す
+### Returning a Future
 
 ```dart
 final currentUser = AsyncProvider<User>((ref) async {
@@ -115,7 +117,7 @@ final currentUser = AsyncProvider<User>((ref) async {
   return u;
 });
 
-// UI 側
+// UI side
 class Header extends ConsumerWidget {
   const Header({super.key});
   @override
@@ -130,41 +132,41 @@ class Header extends ConsumerWidget {
 }
 ```
 
-### Stream を扱う（`ref.emit(stream)`）
+### Handling Streams (`ref.emit(stream)`)
 
 ```dart
 final liveUser = AsyncProvider<User>((ref) {
   final api = ref.watch(apiProvider);
   final stream = api.userStream();
 
-  // 購読（build の度に 前回購読は厳密に cancel されます）
+  // Subscribe (previous subscription is strictly cancelled on each build)
   ref.emit(stream);
 
-  // 初期表示用の同期値（任意）
+  // Synchronous value for initial display (optional)
   return const User(name: 'Loading...');
 }, autoDispose: true, autoDisposeDelay: const Duration(milliseconds: 250));
 ```
 
-### `future` セレクタ
+### `future` Selector
 
-`ref.watch(myAsync.future)` で `Future<T>` を直接待てます。
+You can directly await a `Future<T>` with `ref.watch(myAsync.future)`.
 
 ```dart
 final userFuture = currentUser.future; // Provider<Future<User>>
 ```
 
-> `AsyncValue<T>` は `AsyncLoading / AsyncData / AsyncError` の **sealed クラス**です。
-> `when` メソッドは提供していません。**パターンマッチ**（`switch`）または `is` チェックをご利用ください。
+> `AsyncValue<T>` is a **sealed class** with `AsyncLoading / AsyncData / AsyncError`.  
+> A `when` method is not provided. Please use **pattern matching** (`switch`) or `is` checks.
 
 ---
 
-## 状態更新（ミューテーション）と並行制御
+## State Updates (Mutations) and Concurrency Control
 
-### 基本：`mutation` + `mutate` + `ref.invoke`
+### Basic: `mutation` + `mutate` + `ref.invoke`
 
-* プロバイダの**メソッド**としてミューテーションを定義します。
-* ミューテーションの状態（`Idle / Pending / Success / Error`）は `MutationToken<T>` を `watch` して監視できます。
-* UI/ロジック側からは **`ref.invoke(provider.method(...))`** で実行します。
+* Define mutations as **methods** of the provider.
+* Mutation state (`Idle / Pending / Success / Error`) can be monitored by `watch`ing a `MutationToken<T>`.
+* From UI/logic side, execute with **`ref.invoke(provider.method(...))`**.
 
 ```dart
 class UserProvider extends AsyncProvider<User?> {
@@ -176,26 +178,26 @@ class UserProvider extends AsyncProvider<User?> {
     return api.me();
   }
 
-  // 1) ミューテーショントークン（監視用）
+  // 1) Mutation token (for monitoring)
   late final renameMut = mutation<void>(#rename);
 
-  // 2) 実行本体（Call<void, AsyncValue<User?>> を返す）
+  // 2) Execution body (returns Call<void, AsyncValue<User?>>)
   Call<void, AsyncValue<User?>> rename(String newName) => mutate(
         renameMut,
         (ref) async {
-          // 楽観更新
+          // Optimistic update
           final cur = ref.watch(this).valueOrNull;
           ref.state = AsyncData((cur ?? const User()).copyWith(name: newName), isRefreshing: true);
 
-          // サーバ更新
+          // Server update
           final api = ref.watch(apiProvider);
           await api.rename(newName);
 
-          // 最終値を反映
+          // Reflect final value
           final fresh = await api.me();
           ref.state = AsyncData(fresh);
         },
-        concurrency: Concurrency.restart, // ← 並行制御（後述）
+        concurrency: Concurrency.restart, // ← Concurrency control (see below)
       );
 }
 
@@ -209,12 +211,12 @@ class RenameButton extends ConsumerWidget {
     final m = ref.watch(userProvider.renameMut); // MutationState<void>
     return ElevatedButton(
       onPressed: switch (m) {
-        PendingMutationState() => null, // 実行中は無効化など
+        PendingMutationState() => null, // Disable while executing, etc.
         _ => () async {
           try {
             await ref.invoke(userProvider.rename('Alice'));
           } catch (e) {
-            // restart/dropLatest では CancelledMutation/DroppedMutation が飛ぶことがあります
+            // CancelledMutation/DroppedMutation may be thrown with restart/dropLatest
           }
         }
       },
@@ -229,17 +231,17 @@ class RenameButton extends ConsumerWidget {
 }
 ```
 
-### 並行制御（Concurrency）
+### Concurrency Control
 
-* `concurrent`（既定）：同時実行すべて許可
-* `queue`：直列実行（FIFO）。途中のエラーが出ても**後続は続行**します
-* `restart`：**最新のみ有効**。古い実行は `CancelledMutation` を投げて終了
-* `dropLatest`：**実行中は新規を即ドロップ**。呼び出し側に `DroppedMutation` を投げる
+* `concurrent` (default): Allow all concurrent executions
+* `queue`: Serial execution (FIFO). **Subsequent executions continue** even if there's an error in the middle
+* `restart`: **Only the latest is valid**. Old executions throw `CancelledMutation` and terminate
+* `dropLatest`: **Immediately drop new ones while executing**. Throws `DroppedMutation` to the caller
 
-> いずれも `ref.invoke(...)` 側で `try/catch` して握りつぶす・通知する等を選べます。
-> `ProviderContainer.dispose()` は実行中の mutation を**停止**しませんが、
-> 破棄後に完了した `queue / restart / dropLatest` は `CancelledMutation` 扱いになります。
-> `concurrent` は完了します。
+> For any of these, you can choose to **swallow** or **notify** with `try/catch` on the `ref.invoke(...)` side.  
+> `ProviderContainer.dispose()` does **not stop** running mutations, but  
+> `queue / restart / dropLatest` that complete after disposal are treated as `CancelledMutation`.  
+> `concurrent` completes.
 
 ---
 
@@ -247,14 +249,14 @@ class RenameButton extends ConsumerWidget {
 
 * `ref.invalidate(provider, keepPrevious: true/false)`
 
-  * **同期**/非同期どちらでも可
-* 非同期の場合、`keepPrevious: true` かつ **前回値があるとき**は
-  `AsyncData(isRefreshing: true)` に遷移します（前回値がない場合は `AsyncLoading`）。
-* `ref.refresh(provider)`（同期用：即再計算して値を返す）
-* `await ref.refreshValue(asyncProvider, keepPrevious: true/false)`（非同期用：完了時の値を返す）
+  * Works for both **synchronous** and asynchronous
+* For asynchronous, if `keepPrevious: true` and **there is a previous value**,  
+  it transitions to `AsyncData(isRefreshing: true)` (if there's no previous value, it becomes `AsyncLoading`).
+* `ref.refresh(provider)` (for synchronous: immediately recalculates and returns the value)
+* `await ref.refreshValue(asyncProvider, keepPrevious: true/false)` (for asynchronous: returns the value when complete)
 
 ```dart
-// 例：プルリフレッシュ
+// Example: Pull to refresh
 onPressed: () async {
   await ref.refreshValue(currentUser, keepPrevious: true);
 }
@@ -262,9 +264,9 @@ onPressed: () async {
 
 ---
 
-## family（引数付き）= サブクラス + `args`
+## family (with parameters) = Subclass + `args`
 
-**family 専用の型はありません。** 引数は **Provider のサブクラス**にし、`args` コンストラクタの引数で等価性を定義します。
+**There is no dedicated family type.** Parameters are handled by **subclassing Provider** and defining equality with the `args` constructor argument.
 
 ```dart
 class ProductProvider extends AsyncProvider<List<Product>> {
@@ -277,27 +279,27 @@ class ProductProvider extends AsyncProvider<List<Product>> {
     return api.search(q: search);
   }
 
-  // 引数付きプロバイダでも、ミューテーションには一意なシンボルが必要
+  // Even for parameterized providers, mutations need a unique symbol
   late final addAllMut = mutation<void>(#addAllToCart);
   Call<void, AsyncValue<List<Product>>> addAllToCart() =>
       mutate(addAllMut, (ref) async { /* ... */ });
 }
 
-// 使い方
+// Usage
 final homeProducts = ProductProvider();               // search=''
 final jeansProducts = ProductProvider(search: 'jeans');
 
 ref.watch(homeProducts);
 ref.watch(jeansProducts);
 
-// ミューテーション
+// Mutation
 await ref.invoke(jeansProducts.addAllToCart());
 ```
 
-### family 相当の override（テスト/DI）
+### family-like override (Testing/DI)
 
-`ProviderFamily` がなくても、**「引数 → Provider インスタンス」**の関数を用意すれば、
-`overrideWith / overrideWithValue` は **通常の Provider と同じ**感覚で使えます。
+Even without `ProviderFamily`, if you prepare a function **"parameter → Provider instance"**,  
+you can use `overrideWith / overrideWithValue` with the **same feeling as regular Providers**.
 
 ```dart
 class ProductById extends Provider<Product> {
@@ -311,10 +313,10 @@ class ProductById extends Provider<Product> {
   }
 }
 
-// family 風のファクトリ
+// family-like factory
 Provider<Product> productByIdProvider(String id) => ProductById(id);
 
-// ProviderScope / ProviderContainer で override
+// Override in ProviderScope / ProviderContainer
 final container = ProviderContainer(
   overrides: [
     productByIdProvider('a')
@@ -325,28 +327,28 @@ final container = ProviderContainer(
 expect(container.read(productByIdProvider('a')).name, 'stub');
 ```
 
-> Riverpod の `overrideWith((arg) => ...)` のように **「全 arg を一括で差し替える」**
-> 機能はありません。必要な引数の分だけ Provider インスタンスを作って override してください。
+> There is no feature like Riverpod's `overrideWith((arg) => ...)` to **"replace all args at once"**.  
+> Please create Provider instances for the needed arguments and override them.
 
 ---
 
-## Scope（DI/fallback）
+## Scope (DI/fallback)
 
-**スコープトークン**に値（多くは*引数付き Provider インスタンス*）を流し、下位ツリーで `ref.scope(token)` から取得できます。
+Inject values (often *parameterized Provider instances*) into **scope tokens**, and retrieve them from `ref.scope(token)` in the subtree below.
 
 ```dart
 class ProductProvider extends AsyncProvider<List<Product>> {
   ProductProvider({this.search = ''}) : super.args((search,));
   final String search;
 
-  // スコープの定義（必須）
+  // Scope definition (required)
   static final fallback = Scope<ProductProvider>.required('product.fallback');
 
   @override
   FutureOr<List<Product>> build(Ref<AsyncValue<List<Product>>> ref) async { /* ... */ }
 }
 
-// ProviderScope で注入
+// Inject in ProviderScope
 ProviderScope(
   overrides: [
     ProductProvider.fallback.overrideWithValue(ProductProvider(search: 'jeans')),
@@ -361,39 +363,39 @@ final list = ref.watch(pp);
 
 ---
 
-## autoDispose / ライフサイクル
+## autoDispose / Lifecycle
 
-* **自動破棄**：`autoDispose: true` かつ **watcher=0** になったとき、`autoDisposeDelay` 後に破棄
-  （`read` は購読を張らないため、read だけでも同様に遅延破棄されます）
-* `ref.onDispose(cb)`：そのプロバイダの**再計算/破棄時**に呼ばれます
-* `ref.keepAlive()`：未購読でも破棄を抑止するハンドル（`KeepAliveLink`）を取得（`close()` で解除）
+* **Auto-dispose**: When `autoDispose: true` and **watcher=0**, dispose after `autoDisposeDelay`  
+  (since `read` doesn't create a subscription, it also delays disposal even with read-only usage)
+* `ref.onDispose(cb)`: Called when the provider is **recalculated/disposed**
+* `ref.keepAlive()`: Get a handle (`KeepAliveLink`) to prevent disposal even when unsubscribed (release with `close()`)
 
 ```dart
 final tickProvider = Provider<int>((ref) {
   var count = 0;
   final timer = Timer.periodic(const Duration(seconds: 1), (_) {
     count++;
-    ref.state = count; // 同期 Provider の状態更新
+    ref.state = count; // State update for synchronous Provider
   });
   ref.onDispose(() => timer.cancel());
   return count;
 }, autoDispose: true, autoDisposeDelay: const Duration(milliseconds: 500));
 ```
 
-> **Stream** は `ref.emit(stream)` を使うと、**再計算時に前の購読が厳密に cancel** されます。
-> 自前で `StreamController` を作った場合は `ref.onDispose(() => controller.close())` を忘れずに。
+> **Streams**: When using `ref.emit(stream)`, **the previous subscription is strictly cancelled** on recalculation.  
+> If you create your own `StreamController`, don't forget `ref.onDispose(() => controller.close())`.
 
 ---
 
-## Flutter 側 API
+## Flutter API
 
 ### ProviderScope
 
-* ルートを包む Inherited。
-* `ProviderScope(container: …)` を**外部注入**すると、**呼び出し側で明示的に `dispose()`** が必要です。
-* `container` を渡さない場合は内部生成し、**Scope の `dispose` で自動解放**します。
+* An Inherited widget that wraps the root.
+* If you use **external injection** with `ProviderScope(container: …)`, you need to **explicitly call `dispose()`** on the caller side.
+* If you don't pass `container`, it's generated internally and **automatically released on Scope `dispose`**.
 
-### Consumer（Builder 版）
+### Consumer (Builder version)
 
 ```dart
 Consumer(
@@ -404,10 +406,10 @@ Consumer(
 );
 ```
 
-> **内部で「変更時の再描画」を常にポストフレームにデバウンス**するため、
-> 「build 中の setState」例外は発生しません。
+> **Internally, "redraw on change" is always debounced to post-frame**, so  
+> "setState during build" exceptions do not occur.
 
-### ConsumerWidget（Riverpod 互換）
+### ConsumerWidget (Riverpod compatible)
 
 ```dart
 class Header extends ConsumerWidget {
@@ -420,9 +422,9 @@ class Header extends ConsumerWidget {
 }
 ```
 
-> `ConsumerWidget` は `Widget` 直継承。専用 Element が `ref` を注入します。
+> `ConsumerWidget` directly extends `Widget`. A dedicated Element injects `ref`.
 
-### ConsumerStatefulWidget / ConsumerState（Riverpod 互換）
+### ConsumerStatefulWidget / ConsumerState (Riverpod compatible)
 
 ```dart
 class HomePage extends ConsumerStatefulWidget {
@@ -436,7 +438,7 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final value = ref.watch(tickProvider); // ← ref は State のプロパティ
+    final value = ref.watch(tickProvider); // ← ref is a property of State
     return SwitchListTile(
       value: flag,
       onChanged: (v) => setState(() => flag = v),
@@ -448,9 +450,9 @@ class _HomePageState extends ConsumerState<HomePage> {
 
 ---
 
-## テストの書き方
+## Writing Tests
 
-### 純 Dart
+### Pure Dart
 
 ```dart
 void main() {
@@ -468,11 +470,11 @@ void main() {
 }
 ```
 
-* `ProviderContainer.listen(p, onData)` は **初期値を通知しません**。更新イベントのみ受けます。
-  初期値が必要な場合は `fireImmediately: true` を指定し、連続イベントをテストする場合は
-  `await pump`/`Future.microtask` などで**非同期待ち**を入れてください。
+* `ProviderContainer.listen(p, onData)` does **not notify the initial value**. It only receives update events.  
+  If you need the initial value, specify `fireImmediately: true`, and for testing consecutive events,  
+  add **async waits** with `await pump`/`Future.microtask`, etc.
 
-#### family 相当の override
+#### family-like override
 
 ```dart
 class ProductById extends Provider<Product> {
@@ -501,10 +503,10 @@ test('override per arg', () {
 });
 ```
 
-### Flutter ウィジェット
+### Flutter Widgets
 
-* **外部注入コンテナ**を使うなら **テスト終端で `container.dispose()` を明示的に呼ぶ**（保留タイマー回避）。
-* `ProviderScope` が**内部生成**したコンテナは自動 `dispose()` されます。
+* If using an **externally injected container**, **explicitly call `container.dispose()`** at the end of the test (to avoid pending timers).
+* Containers **generated internally** by `ProviderScope` are automatically `dispose()`d.
 
 ```dart
 testWidgets('autoDispose demo', (tester) async {
@@ -514,62 +516,62 @@ testWidgets('autoDispose demo', (tester) async {
     ProviderScope(container: container, child: MaterialApp(home: MyPage())),
   );
 
-  // ...テスト...
+  // ...test...
 
-  await tester.pumpWidget(const SizedBox()); // アンマウント
-  container.dispose();                       // 明示破棄
+  await tester.pumpWidget(const SizedBox()); // Unmount
+  container.dispose();                       // Explicit disposal
   await tester.pump();
 });
 ```
 
 ---
 
-## 移行ノート（Riverpod から）
+## Migration Notes (from Riverpod)
 
-* `Provider((ref) => ...)` / `AsyncProvider((ref) async => ...)`（**関数位置引数**）
-* **ミューテーション**：`ref.read(provider.notifier).method()` →
+* `Provider((ref) => ...)` / `AsyncProvider((ref) async => ...)` (**function positional argument**)
+* **Mutations**: `ref.read(provider.notifier).method()` →  
   **`ref.invoke(provider.method(...))`**
-* **family**：`*.family` ではなく **サブクラス + `args`**
-* **ConsumerWidget**：`build(BuildContext, WidgetRef)` が**そのまま書けます**
-  （`Widget` 直継承 + 専用 Element）
+* **family**: Instead of `*.family`, use **subclass + `args`**
+* **ConsumerWidget**: You can write `build(BuildContext, WidgetRef)` **as-is**  
+  (direct `Widget` inheritance + dedicated Element)
 
 ---
 
-## トラブルシュート
+## Troubleshooting
 
-### 「build 中の setState」例外
+### "setState during build" Exception
 
-* mini_riverpod の `Consumer/ConsumerWidget/ConsumerState` は**更新通知を次フレームにデバウンス**します。
-* もし独自で `ProviderContainer.listen` を呼ぶ場合、**ビルド中に `setState` を直接呼ばず**
-  `WidgetsBinding.instance.addPostFrameCallback` で**ポストフレーム**に回してください。
+* `Consumer/ConsumerWidget/ConsumerState` in mini_riverpod **debounce update notifications to the next frame**.
+* If you call `ProviderContainer.listen` yourself, **don't call `setState` directly during build**;  
+  use `WidgetsBinding.instance.addPostFrameCallback` to **post-frame** it.
 
-### Mutation の例外
+### Mutation Exceptions
 
-* `restart` でキャンセルされた実行：`CancelledMutation`
-* `dropLatest` でドロップされた実行：`DroppedMutation`
-  → UI ではこれらを **握りつぶす** or **軽く通知**するのが一般的です。
+* Execution cancelled with `restart`: `CancelledMutation`
+* Execution dropped with `dropLatest`: `DroppedMutation`  
+  → In UI, it's common to **swallow** these or **lightly notify**.
 
-### ProviderObserver の通知範囲
+### ProviderObserver Notification Scope
 
-* `providerDidFail` は **AsyncProvider のエラー** と **mutation の失敗**のみ通知します。
-  同期 `Provider` の build 例外は **呼び出し側にそのまま投げられる**ため、
-  `providerDidFail` には通知しません。
+* `providerDidFail` only notifies for **AsyncProvider errors** and **mutation failures**.  
+  Synchronous `Provider` build exceptions are **thrown directly to the caller**, so  
+  they are not notified to `providerDidFail`.
 
-### Stream の厳密破棄
+### Strict Stream Disposal
 
-* `ref.emit(stream)` は **再計算/無効化/破棄時に前の購読を cancel** します。
-  自前の `StreamController` は `ref.onDispose(controller.close)` を忘れずに。
+* `ref.emit(stream)` **cancels the previous subscription** on recalculation/invalidation/disposal.  
+  Don't forget `ref.onDispose(controller.close)` for your own `StreamController`.
 
-### autoDispose のハマりどころ
+### autoDispose Gotchas
 
-* 未購読になると **`autoDisposeDelay` 後**に破棄されます。
-  `read` は購読を張らないため、**read-only でも破棄タイマーが走ります**。
-  再マウント時に**再計算が走る**ことに留意してください。
-  保持したい場合は `ref.keepAlive()` を使います。
+* When unsubscribed, it disposes after **`autoDisposeDelay`**.  
+  Since `read` doesn't create a subscription, **the disposal timer runs even with read-only usage**.  
+  Be aware that **recalculation runs** on remount.  
+  Use `ref.keepAlive()` if you want to keep it.
 
 ---
 
-## 小さなサンプル（総合）
+## Small Sample (Comprehensive)
 
 ```dart
 // API
@@ -622,26 +624,26 @@ class App extends ConsumerWidget {
 
 ---
 
-## 付録：主要 API 一覧
+## Appendix: Main API Reference
 
-### コア
+### Core
 
 * `Provider<T>((ref) => T, {autoDispose, autoDisposeDelay})`
 * `AsyncProvider<T>((ref) async => T, {autoDispose, autoDisposeDelay})`
-* `Provider.args(args)` / `AsyncProvider.args(args)`（サブクラス用）
+* `Provider.args(args)` / `AsyncProvider.args(args)` (for subclasses)
 * `ref.watch(provider)` / `ref.listen(provider, listener)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
 * `ref.invalidate(provider, {keepPrevious})` / `ref.refresh(provider)` / `ref.refreshValue(asyncProvider, {keepPrevious})`
-* `ref.onDispose(cb)` / `ref.keepAlive()` / `ref.emit(stream)`（AsyncProvider 内）
-* `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError`（`valueOrNull` あり）
-* **ミューテーション**：`mutation<T>(#symbol)` → `mutate(token, (ref) async { ... }, concurrency: ...)`
-* **並行制御**：`Concurrency.concurrent | queue | restart | dropLatest`
-* **スコープ**：`Scope<T>.required(name)` → `overrideWithValue(value)`
+* `ref.onDispose(cb)` / `ref.keepAlive()` / `ref.emit(stream)` (inside AsyncProvider)
+* `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError` (has `valueOrNull`)
+* **Mutations**: `mutation<T>(#symbol)` → `mutate(token, (ref) async { ... }, concurrency: ...)`
+* **Concurrency control**: `Concurrency.concurrent | queue | restart | dropLatest`
+* **Scope**: `Scope<T>.required(name)` → `overrideWithValue(value)`
 
 ### Flutter
 
-* `ProviderScope(child: ...)`（`container:` 渡さない場合は自動 `dispose()`）
+* `ProviderScope(child: ...)` (auto `dispose()` if `container:` is not passed)
 * `Consumer(builder: (context, ref) { ... })`
 * `ConsumerWidget.build(BuildContext, WidgetRef)`
-* `ConsumerStatefulWidget` + `ConsumerState`（`ref` プロパティ注入）
+* `ConsumerStatefulWidget` + `ConsumerState` (`ref` property injection)
 
 ---
