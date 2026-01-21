@@ -2,6 +2,7 @@
 
 > **mini_riverpod** は、Riverpod の体験を簡潔に再設計した軽量実装です。  
 > “オプションが多すぎる / codegen が必要” といった不満を避けつつ、**1ファイルで完結**するコアと、**Flutter 用の薄いバインディング**で構成されています。
+> **開発元**: [Finite Field, K.K.](https://finitefield.org)
 
 - **非コード生成**：family/ミューテーション/並行実行制御までコード生成不要  
 - **API の簡素化**：`ref.invoke(provider.method())` で更新、`Scope` による簡易 DI  
