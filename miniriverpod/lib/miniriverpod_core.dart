@@ -196,6 +196,9 @@ abstract class ProviderBase<State> {
 
   /// 自動破棄の遅延
   Duration get autoDisposeDelay => Duration.zero;
+
+  @override
+  String toString() => '$runtimeType(args: $args)';
 }
 
 abstract class ProviderObserver {
