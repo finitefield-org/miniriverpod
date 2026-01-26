@@ -1,6 +1,11 @@
+## 0.0.2
+
+* Expanded documentation comments across public APIs
+* Broadened supported Dart SDK versions
+
 ## 0.0.1
 
-* Initial release of mini_riverpod
+* Initial release of miniriverpod
 * Lightweight reimplementation of Riverpod experience
 * No code generation required
 * Support for Provider and AsyncProvider

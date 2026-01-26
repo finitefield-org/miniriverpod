@@ -1,9 +1,10 @@
-# mini_riverpod — Usage Guide
+# miniriverpod — Usage Guide
 
 > **日本語版**: [README-JA.md](README-JA.md)
+> Developed by [Finite Field, K.K.](https://finitefield.org)
 
-> **mini_riverpod** is a lightweight reimplementation of the Riverpod experience.  
-> It avoids complaints like "too many options / codegen required" and consists of a **single-file core** and a **thin Flutter binding**.
+**miniriverpod** is a lightweight reimplementation of the Riverpod experience.  
+It avoids complaints like "too many options / codegen required" and consists of a **single-file core** and a **thin Flutter binding**.
 
 - **No code generation**: No codegen needed for family/mutations/concurrency control  
 - **Simplified API**: Update with `ref.invoke(provider.method())`, simple DI with `Scope`  
@@ -15,7 +16,7 @@
 
 ## Table of Contents
 
-- [mini\_riverpod — Usage Guide](#mini_riverpod--usage-guide)
+- [mini\_riverpod — Usage Guide](#miniriverpod--usage-guide)
   - [Table of Contents](#table-of-contents)
   - [First Steps](#first-steps)
   - [Provider (Synchronous)](#provider-synchronous)
@@ -541,7 +542,7 @@ testWidgets('autoDispose demo', (tester) async {
 
 ### "setState during build" Exception
 
-* `Consumer/ConsumerWidget/ConsumerState` in mini_riverpod **debounce update notifications to the next frame**.
+* `Consumer/ConsumerWidget/ConsumerState` in miniriverpod **debounce update notifications to the next frame**.
 * If you call `ProviderContainer.listen` yourself, **don't call `setState` directly during build**;  
   use `WidgetsBinding.instance.addPostFrameCallback` to **post-frame** it.
 

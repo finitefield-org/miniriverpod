@@ -2,9 +2,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/scheduler.dart';
 import 'miniriverpod_core.dart';
 
+/// Builds a widget using a [WidgetRef] tied to the current [ProviderScope].
 typedef ConsumerBuilder = Widget Function(BuildContext context, WidgetRef ref);
 
+/// Root widget that provides a [ProviderContainer] to descendants.
 class ProviderScope extends StatefulWidget {
+  /// Creates a scope with an optional external [ProviderContainer].
   const ProviderScope({
     super.key,
     this.container,
@@ -18,6 +21,7 @@ class ProviderScope extends StatefulWidget {
   final List<ProviderObserver> observers;
   final Widget child;
 
+  /// Reads the nearest [ProviderContainer] from the widget tree.
   static ProviderContainer of(BuildContext context) {
     final inherited = context
         .dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>();
@@ -26,10 +30,13 @@ class ProviderScope extends StatefulWidget {
   }
 
   @override
+  /// Creates the state that manages the container lifecycle.
   State<ProviderScope> createState() => _ProviderScopeState();
 }
 
+/// Provider scope that always uses the given [ProviderContainer].
 class UncontrolledProviderScope extends StatefulWidget {
+  /// Creates a scope that does not own or dispose its container.
   const UncontrolledProviderScope({
     super.key,
     required this.container,
@@ -40,6 +47,7 @@ class UncontrolledProviderScope extends StatefulWidget {
   final Widget child;
 
   @override
+  /// Creates the state that exposes the provided container.
   State<UncontrolledProviderScope> createState() =>
       _UncontrolledProviderScopeState();
 }
@@ -111,14 +119,17 @@ class _ProviderScopeInherited extends InheritedWidget {
 }
 
 /// ------------------------------------------------------------------
-/// Consumer（従来のステートフル包み）
-/// 内部で ref を注入して builder を呼ぶ
+/// Consumer (stateful wrapper).
+/// Injects a [WidgetRef] into [builder] and rebuilds on watched changes.
 /// ------------------------------------------------------------------
+/// Widget that rebuilds when watched providers change.
 class Consumer extends StatefulWidget {
+  /// Creates a consumer that uses [builder] to build its child.
   const Consumer({super.key, required this.builder});
   final ConsumerBuilder builder;
 
   @override
+  /// Creates the state that manages provider subscriptions.
   State<Consumer> createState() => _ConsumerState();
 }
 
@@ -131,7 +142,7 @@ class _ConsumerState extends State<Consumer> {
 
   bool _rebuildScheduled = false; // 再描画の二重スケジュール防止
 
-  /// 常にポストフレームで再描画
+  /// Schedules rebuild after the current frame.
   void _markNeedsBuildSafely() {
     if (!mounted) return;
     if (_rebuildScheduled) return;
@@ -204,20 +215,26 @@ class _ConsumerState extends State<Consumer> {
 }
 
 /// ------------------------------------------------------------------
-/// ConsumerWidget（Riverpod互換: build(BuildContext, WidgetRef)）
-///  - StatelessWidgetではなく Widget を直継承し、専用 Element が ref を注入
+/// ConsumerWidget (Riverpod-compatible build signature).
+/// Uses a custom Element to inject a [WidgetRef].
 /// ------------------------------------------------------------------
+/// Base class for widgets that need a [WidgetRef] in [build].
 abstract class ConsumerWidget extends Widget {
+  /// Creates a consumer widget.
   const ConsumerWidget({super.key});
 
+  /// Builds the widget with a [WidgetRef] scoped to the nearest container.
   @protected
   Widget build(BuildContext context, WidgetRef ref);
 
   @override
+  /// Creates the custom element that wires provider subscriptions.
   ConsumerWidgetElement createElement() => ConsumerWidgetElement(this);
 }
 
+/// Element that drives [ConsumerWidget] rebuilds via provider updates.
 class ConsumerWidgetElement extends ComponentElement {
+  /// Creates an element for a [ConsumerWidget].
   ConsumerWidgetElement(ConsumerWidget super.widget);
 
   ProviderContainer? _container;
@@ -243,6 +260,7 @@ class ConsumerWidgetElement extends ComponentElement {
   }
 
   @override
+  /// Releases provider subscriptions when the element is removed.
   void unmount() {
     for (final c in _cancels.values) {
       c.close();
@@ -252,12 +270,14 @@ class ConsumerWidgetElement extends ComponentElement {
   }
 
   @override
+  /// Triggers a rebuild when the widget configuration changes.
   void update(covariant ConsumerWidget newWidget) {
     super.update(newWidget);
     markNeedsBuild();
   }
 
   @override
+  /// Builds with a fresh [WidgetRef] and tracks watched providers.
   Widget build() {
     // Inherited を取得（依存関係を張るため build 内で取得）
     final next = ProviderScope.of(this);
@@ -301,23 +321,29 @@ class ConsumerWidgetElement extends ComponentElement {
 }
 
 /// ------------------------------------------------------------------
-/// ConsumerStatefulWidget / ConsumerState（Riverpod互換）
-///  - ConsumerState は build(BuildContext) を実装し、ref はプロパティで利用
-///  - 専用 Element が ref 注入と購読管理を行う（state.buildを直接は呼ばない）
+/// ConsumerStatefulWidget / ConsumerState (Riverpod-compatible).
+/// The element injects a [WidgetRef] and manages subscriptions.
 /// ------------------------------------------------------------------
+/// Base class for stateful widgets that need a [WidgetRef].
 abstract class ConsumerStatefulWidget extends StatefulWidget {
+  /// Creates a consumer stateful widget.
   const ConsumerStatefulWidget({super.key});
 
   @override
+  /// Creates the custom element that injects a [WidgetRef].
   ConsumerStatefulElement createElement() => ConsumerStatefulElement(this);
 }
 
+/// State base class that exposes [ref] for provider access.
 abstract class ConsumerState<T extends ConsumerStatefulWidget>
     extends State<T> {
+  /// Returns the [WidgetRef] scoped to this element.
   WidgetRef get ref => (context as ConsumerStatefulElement)._ensureRef();
 }
 
+/// Element that injects a [WidgetRef] into [ConsumerState].
 class ConsumerStatefulElement extends StatefulElement {
+  /// Creates an element for a [ConsumerStatefulWidget].
   ConsumerStatefulElement(ConsumerStatefulWidget super.widget);
 
   ProviderContainer? _container;
@@ -345,6 +371,7 @@ class ConsumerStatefulElement extends StatefulElement {
   }
 
   @override
+  /// Releases provider subscriptions when the element is removed.
   void unmount() {
     for (final c in _cancels.values) {
       c.close();
@@ -354,12 +381,14 @@ class ConsumerStatefulElement extends StatefulElement {
   }
 
   @override
+  /// Marks the element for rebuild when the widget updates.
   void update(covariant ConsumerStatefulWidget newWidget) {
     super.update(newWidget);
     markNeedsBuild();
   }
 
   @override
+  /// Ensures the ref exists and tracks watched providers for this rebuild.
   void performRebuild() {
     _ensureRef();
 
@@ -406,32 +435,43 @@ class ConsumerStatefulElement extends StatefulElement {
 }
 
 /// ------------------------------------------------------------------
-/// WidgetRef 実装
+/// WidgetRef API
 /// ------------------------------------------------------------------
+/// Public API for reading and watching providers in widgets.
 abstract class WidgetRef {
+  /// The current [ProviderContainer].
   ProviderContainer get container;
 
+  /// Watches [provider] and rebuilds when it changes.
   S watch<S>(ProviderBase<S> provider);
+  /// Reads the current value of [provider] without subscribing.
   S read<S>(ProviderBase<S> provider);
 
+  /// Invokes a mutation call in this container.
   Future<R> invoke<R, S>(Call<R, S> call);
 
+  /// Reads a scoped value from the nearest [ProviderScope].
   T scope<T>(Scope<T> token);
 
+  /// Listens to [provider] without tying the subscription to rebuilds.
   ProviderSubscription<S> listenManual<S>(
     ProviderBase<S> provider,
     void Function(S? previous, S next) listener, {
     bool fireImmediately = false,
   });
 
+  /// Listens to [provider] changes and returns a subscription handle.
   ProviderSubscription<S> listen<S>(
     ProviderBase<S> provider,
     void Function(S? previous, S next) listener, {
     bool fireImmediately = false,
   });
 
+  /// Invalidates [provider] and optionally keeps previous values.
   void invalidate<S>(ProviderBase<S> provider, {bool keepPrevious = true});
+  /// Rebuilds a synchronous [Provider] and returns its new value.
   T refresh<T>(Provider<T> provider);
+  /// Rebuilds an async [AsyncProvider] and returns its new future value.
   Future<T> refreshValue<T>(
     AsyncProvider<T> provider, {
       bool keepPrevious = true,

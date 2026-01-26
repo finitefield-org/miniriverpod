@@ -1,6 +1,6 @@
-# mini_riverpod — Usage Guide
+# miniriverpod — Usage Guide
 
-> **mini_riverpod** は、Riverpod の体験を簡潔に再設計した軽量実装です。  
+> **miniriverpod** は、Riverpod の体験を簡潔に再設計した軽量実装です。  
 > “オプションが多すぎる / codegen が必要” といった不満を避けつつ、**1ファイルで完結**するコアと、**Flutter 用の薄いバインディング**で構成されています。
 > **開発元**: [Finite Field, K.K.](https://finitefield.org)
 
@@ -14,7 +14,7 @@
 
 ## 目次
 
-- [mini\_riverpod — Usage Guide](#mini_riverpod--usage-guide)
+- [mini\_riverpod — Usage Guide](#miniriverpod--usage-guide)
   - [目次](#目次)
   - [最初の一歩](#最初の一歩)
   - [Provider（同期）](#provider同期)
@@ -540,7 +540,7 @@ testWidgets('autoDispose demo', (tester) async {
 
 ### 「build 中の setState」例外
 
-* mini_riverpod の `Consumer/ConsumerWidget/ConsumerState` は**更新通知を次フレームにデバウンス**します。
+* miniriverpod の `Consumer/ConsumerWidget/ConsumerState` は**更新通知を次フレームにデバウンス**します。
 * もし独自で `ProviderContainer.listen` を呼ぶ場合、**ビルド中に `setState` を直接呼ばず**
   `WidgetsBinding.instance.addPostFrameCallback` で**ポストフレーム**に回してください。
 

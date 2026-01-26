@@ -1,11 +1,11 @@
 name: miniriverpod
 description: "A lightweight reimplementation of the Riverpod experience. No code generation required for family/mutations/concurrency control."
-version: 0.0.1
-homepage: https://github.com/finitefield-org/miniriverpod
+version: 0.0.2
+homepage: https://finitefield.org/en/oss/miniriverpod/
 repository: https://github.com/finitefield-org/miniriverpod
 
 environment:
-  sdk: ^3.10.0
+  sdk: ">=3.10.0 <4.0.0"
   flutter: ">=3.38.0"
 
 dependencies:
