@@ -1,6 +1,6 @@
 name: miniriverpod
 description: "A lightweight reimplementation of the Riverpod experience. No code generation required for family/mutations/concurrency control."
-version: 0.0.2
+version: 0.1.0
 homepage: https://finitefield.org/en/oss/miniriverpod/
 repository: https://github.com/finitefield-org/miniriverpod
 

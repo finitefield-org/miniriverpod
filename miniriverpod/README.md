@@ -10,13 +10,14 @@ It avoids complaints like "too many options / codegen required" and consists of 
 - **Simplified API**: Update with `ref.invoke(provider.method())`, simple DI with `Scope`  
 - **Future/Stream integration**: Handle both `Future` and `Stream` with a single `AsyncProvider`, with strict subscription/disposal management  
 - **autoDispose**: Auto-dispose when unsubscribed (with delay option)  
-- **Concurrency control**: Standard support for `concurrent / queue / restart / dropLatest`
+- **Concurrency control**: Standard support for `concurrent / queue / restart / dropLatest`  
+- **Fine-grained `select` & nested scopes**: `provider.select(...)`, `build()`-safe `ref.listen(...)`, nested `ProviderScope(parent)` inheritance, and `container.reset()`
 
 ---
 
 ## Table of Contents
 
-- [mini\_riverpod — Usage Guide](#miniriverpod--usage-guide)
+- [miniriverpod — Usage Guide](#miniriverpod--usage-guide)
   - [Table of Contents](#table-of-contents)
   - [First Steps](#first-steps)
   - [Provider (Synchronous)](#provider-synchronous)
@@ -240,9 +241,9 @@ class RenameButton extends ConsumerWidget {
 * `dropLatest`: **Immediately drop new ones while executing**. Throws `DroppedMutation` to the caller
 
 > For any of these, you can choose to **swallow** or **notify** with `try/catch` on the `ref.invoke(...)` side.  
-> `ProviderContainer.dispose()` does **not stop** running mutations, but  
-> `queue / restart / dropLatest` that complete after disposal are treated as `CancelledMutation`.  
-> `concurrent` completes.
+> `ProviderContainer.dispose()` (or `reset()`) does **not preemptively abort** running Dart futures, but  
+> `queue / restart / dropLatest` that complete after disposal/reset throw `CancelledMutation`, and  
+> `concurrent` returns its value unless it writes `ref.state`, calls `ref.emit`, or calls `ref.checkCancelled()` (which throw `CancelledMutation` without mutating state).
 
 ---
 
@@ -407,7 +408,7 @@ Consumer(
 );
 ```
 
-> **Internally, "redraw on change" is always debounced to post-frame**, so  
+> **Internally, "redraw on change" marks dirty immediately when the scheduler is idle and defers to post-frame during active build/frame phases**, so  
 > "setState during build" exceptions do not occur.
 
 ### ConsumerWidget (Riverpod compatible)
@@ -542,7 +543,7 @@ testWidgets('autoDispose demo', (tester) async {
 
 ### "setState during build" Exception
 
-* `Consumer/ConsumerWidget/ConsumerState` in miniriverpod **debounce update notifications to the next frame**.
+* `Consumer/ConsumerWidget/ConsumerState` in miniriverpod **mark dirty immediately when idle and defer update notifications to post-frame during active build/frame phases**.
 * If you call `ProviderContainer.listen` yourself, **don't call `setState` directly during build**;  
   use `WidgetsBinding.instance.addPostFrameCallback` to **post-frame** it.
 
@@ -631,18 +632,21 @@ class App extends ConsumerWidget {
 
 * `Provider<T>((ref) => T, {autoDispose, autoDisposeDelay})`
 * `AsyncProvider<T>((ref) async => T, {autoDispose, autoDisposeDelay})`
-* `Provider.args(args)` / `AsyncProvider.args(args)` (for subclasses)
-* `ref.watch(provider)` / `ref.listen(provider, listener)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
+* `Provider.args(args)` / `AsyncProvider.args(args)` (for subclasses, minification-safe & collision-free `ProviderKey`)
+* `provider.select((state) => slice, {equals})` (`ProviderListenable<Selected>`)
+* `ref.watch(providerOrSelect)` / `ref.read(providerOrSelect)` / `ref.listen(providerOrSelect, listener)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
 * `ref.invalidate(provider, {keepPrevious})` / `ref.refresh(provider)` / `ref.refreshValue(asyncProvider, {keepPrevious})`
 * `ref.onDispose(cb)` / `ref.keepAlive()` / `ref.emit(stream)` (inside AsyncProvider)
-* `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError` (has `valueOrNull`)
+* `ProviderContainer({parent, overrides, observers})` / `container.reset()` / `container.dispose()`
+* `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError` (`hasValue`, `valueOrNull`, nullable-safe `requireValue`)
 * **Mutations**: `mutation<T>(#symbol)` → `mutate(token, (ref) async { ... }, concurrency: ...)`
 * **Concurrency control**: `Concurrency.concurrent | queue | restart | dropLatest`
 * **Scope**: `Scope<T>.required(name)` → `overrideWithValue(value)`
 
 ### Flutter
 
-* `ProviderScope(child: ...)` (auto `dispose()` if `container:` is not passed)
+* `ProviderScope(overrides: [...], child: ...)` (auto-inherits parent `ProviderScope` when nested; auto `dispose()` if `container:` is not passed; `ProviderScope.of` / `ProviderScope.maybeOf`)
+* `WidgetRef.watch(providerOrSelect)` / `WidgetRef.listen(providerOrSelect, listener)` (`build()`-safe, auto-disposed on unmount) / `WidgetRef.listenManual(...)`
 * `Consumer(builder: (context, ref) { ... })`
 * `ConsumerWidget.build(BuildContext, WidgetRef)`
 * `ConsumerStatefulWidget` + `ConsumerState` (`ref` property injection)

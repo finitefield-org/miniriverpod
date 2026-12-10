@@ -5,7 +5,11 @@ import 'miniriverpod_core.dart';
 /// Builds a widget using a [WidgetRef] tied to the current [ProviderScope].
 typedef ConsumerBuilder = Widget Function(BuildContext context, WidgetRef ref);
 
-/// Root widget that provides a [ProviderContainer] to descendants.
+/// Widget that provides a [ProviderContainer] to descendants.
+///
+/// When nested inside another [ProviderScope] without an explicit [container],
+/// the created container automatically inherits the nearest ancestor container
+/// as its [ProviderContainer.parent].
 class ProviderScope extends StatefulWidget {
   /// Creates a scope with an optional external [ProviderContainer].
   const ProviderScope({
@@ -21,12 +25,22 @@ class ProviderScope extends StatefulWidget {
   final List<ProviderObserver> observers;
   final Widget child;
 
+  /// Reads the nearest [ProviderContainer] from [context], or `null` if none exists.
+  static ProviderContainer? maybeOf(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    final inherited = listen
+        ? context.dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>()
+        : context.getInheritedWidgetOfExactType<_ProviderScopeInherited>();
+    return inherited?.container;
+  }
+
   /// Reads the nearest [ProviderContainer] from the widget tree.
-  static ProviderContainer of(BuildContext context) {
-    final inherited = context
-        .dependOnInheritedWidgetOfExactType<_ProviderScopeInherited>();
-    assert(inherited != null, 'No ProviderScope found in context');
-    return inherited!.container;
+  static ProviderContainer of(BuildContext context, {bool listen = true}) {
+    final container = maybeOf(context, listen: listen);
+    assert(container != null, 'No ProviderScope found in context');
+    return container!;
   }
 
   @override
@@ -54,18 +68,38 @@ class UncontrolledProviderScope extends StatefulWidget {
 
 class _ProviderScopeState extends State<ProviderScope> {
   late ProviderContainer _container;
-  late final bool _ownsContainer; // 内部生成かどうか
+  ProviderContainer? _parent;
+  late bool _ownsContainer; // 内部生成かどうか
 
   @override
   void initState() {
     super.initState();
     _ownsContainer = widget.container == null;
-    _container =
-        widget.container ??
-        ProviderContainer(
-          overrides: widget.overrides,
-          observers: widget.observers,
-        );
+    if (_ownsContainer) {
+      _parent = ProviderScope.maybeOf(context, listen: false);
+      _container = ProviderContainer(
+        parent: _parent,
+        overrides: widget.overrides,
+        observers: widget.observers,
+      );
+    } else {
+      _container = widget.container!;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextParent = ProviderScope.maybeOf(context, listen: true);
+    if (_ownsContainer && !identical(nextParent, _parent)) {
+      _container.dispose();
+      _parent = nextParent;
+      _container = ProviderContainer(
+        parent: _parent,
+        overrides: widget.overrides,
+        observers: widget.observers,
+      );
+    }
   }
 
   @override
@@ -74,7 +108,19 @@ class _ProviderScopeState extends State<ProviderScope> {
     // 外部から別の container が渡されたら差し替え
     if (widget.container != null &&
         !identical(widget.container, oldWidget.container)) {
+      if (_ownsContainer) {
+        _container.dispose();
+      }
+      _ownsContainer = false;
       _container = widget.container!;
+    } else if (widget.container == null && oldWidget.container != null) {
+      _ownsContainer = true;
+      _parent = ProviderScope.maybeOf(context, listen: false);
+      _container = ProviderContainer(
+        parent: _parent,
+        overrides: widget.overrides,
+        observers: widget.observers,
+      );
     }
     // 内部生成コンテナは維持し、overrides/observers の変更は反映しない。
   }
@@ -119,6 +165,345 @@ class _ProviderScopeInherited extends InheritedWidget {
 }
 
 /// ------------------------------------------------------------------
+/// Internal Widget Subscription Manager (watch / select / build-safe listen)
+/// ------------------------------------------------------------------
+
+final class _SelectWatchSlot {
+  _SelectWatchSlot(this.sub);
+  final ProviderSubscription<dynamic> sub;
+}
+
+abstract class _AnyBuildListenSlot {
+  ProviderKey get originKey;
+  bool get isSelect;
+  Type get valueType;
+  bool get isClosed;
+  bool consumed = false;
+  void close();
+}
+
+final class _ProviderBuildListenSlot<S> extends _AnyBuildListenSlot {
+  _ProviderBuildListenSlot({
+    required this.originKey,
+    required this.listener,
+  });
+
+  @override
+  final ProviderKey originKey;
+
+  @override
+  bool get isSelect => false;
+
+  @override
+  Type get valueType => S;
+
+  void Function(S? previous, S next) listener;
+  ProviderSubscription<S>? sub;
+  bool _manuallyClosed = false;
+
+  @override
+  bool get isClosed => _manuallyClosed || (sub?.closed ?? false);
+
+  void invoke(S? previous, S next) {
+    if (isClosed) return;
+    listener(previous, next);
+  }
+
+  @override
+  void close() {
+    _manuallyClosed = true;
+    sub?.close();
+  }
+}
+
+final class _SelectBuildListenSlot<S> extends _AnyBuildListenSlot {
+  _SelectBuildListenSlot({
+    required this.originKey,
+    required this.listener,
+  });
+
+  @override
+  final ProviderKey originKey;
+
+  @override
+  bool get isSelect => true;
+
+  @override
+  Type get valueType => S;
+
+  void Function(S? previous, S next) listener;
+  ProviderSubscription<S>? sub;
+  bool _manuallyClosed = false;
+
+  @override
+  bool get isClosed => _manuallyClosed || (sub?.closed ?? false);
+
+  void invoke(S? previous, S next) {
+    if (isClosed) return;
+    listener(previous, next);
+  }
+
+  @override
+  void close() {
+    _manuallyClosed = true;
+    sub?.close();
+  }
+}
+
+final class _WidgetSubscriptionManager {
+  _WidgetSubscriptionManager({required this.onMarkNeedsBuild});
+
+  final void Function() onMarkNeedsBuild;
+
+  // Whole-provider watches keyed by collision-free ProviderKey
+  final Map<ProviderKey, ProviderSubscription<dynamic>> _providerWatches = {};
+  final Set<ProviderKey> _watchedKeysThisBuild = {};
+
+  // Ordered slots for `.select(...)` watches
+  final List<_SelectWatchSlot> _selectWatchSlots = [];
+  final List<ProviderSubscription<dynamic>> _retiredSelectSubs = [];
+  int _selectWatchCursor = 0;
+
+  // Ordered slots for `ref.listen(...)` called inside `build()`
+  List<_AnyBuildListenSlot> _activeListenSlots = [];
+  List<_AnyBuildListenSlot> _prevListenSlots = const [];
+
+  // Lifecycle-bound `ref.listen(...)` called outside `build()` (e.g. `initState`)
+  final List<ProviderSubscription<dynamic>> _lifecycleListens = [];
+
+  bool _isBuilding = false;
+  bool _isUnmounted = false;
+  bool get isBuilding => _isBuilding;
+
+  void markUnmounted() {
+    _isUnmounted = true;
+    disposeAll();
+  }
+
+  void beginBuild() {
+    _isBuilding = true;
+    _watchedKeysThisBuild.clear();
+    _selectWatchCursor = 0;
+    _prevListenSlots = _activeListenSlots;
+    for (final slot in _prevListenSlots) {
+      slot.consumed = false;
+    }
+    _activeListenSlots = <_AnyBuildListenSlot>[];
+  }
+
+  void endBuild() {
+    _isBuilding = false;
+
+    if (_providerWatches.length != _watchedKeysThisBuild.length) {
+      final toRemove = _providerWatches.keys
+          .where((k) => !_watchedKeysThisBuild.contains(k))
+          .toList();
+      for (final k in toRemove) {
+        _providerWatches.remove(k)?.close();
+      }
+    }
+
+    while (_selectWatchSlots.length > _selectWatchCursor) {
+      _selectWatchSlots.removeLast().sub.close();
+    }
+    if (_retiredSelectSubs.isNotEmpty) {
+      for (final sub in _retiredSelectSubs) {
+        sub.close();
+      }
+      _retiredSelectSubs.clear();
+    }
+
+    for (final slot in _prevListenSlots) {
+      if (!slot.consumed) {
+        slot.close();
+      }
+    }
+    _prevListenSlots = const [];
+  }
+
+  S watch<S>(ProviderContainer container, ProviderListenable<S> target) {
+    if (_isUnmounted) {
+      throw StateError('Cannot use WidgetRef after widget unmount.');
+    }
+    if (target is ProviderBase<S>) {
+      final k = target.key;
+      _watchedKeysThisBuild.add(k);
+      if (!_providerWatches.containsKey(k)) {
+        _providerWatches[k] = container.listen<S>(target, (_, _) {
+          onMarkNeedsBuild();
+        });
+      }
+      return container.read<S>(target);
+    }
+
+    if (_selectWatchCursor < _selectWatchSlots.length) {
+      final existingSub = _selectWatchSlots[_selectWatchCursor].sub;
+      if (existingSub is ProviderSubscription<S> &&
+          target is ProviderSelect<Object?, S> &&
+          target.rebind(existingSub)) {
+        _selectWatchCursor++;
+        return existingSub.read();
+      }
+    }
+
+    // Attach new selective subscription and read its cached snapshot once,
+    // deferring old slot closure until endBuild() so autoDispose watcher counts
+    // never drop to 0 mid-build even when select order changes.
+    final newSub = container.listen<S>(target, (_, _) {
+      onMarkNeedsBuild();
+    });
+    final value = newSub.read();
+    if (_selectWatchCursor < _selectWatchSlots.length) {
+      final oldSlot = _selectWatchSlots[_selectWatchCursor];
+      _selectWatchSlots[_selectWatchCursor] = _SelectWatchSlot(newSub);
+      _retiredSelectSubs.add(oldSlot.sub);
+    } else {
+      _selectWatchSlots.add(_SelectWatchSlot(newSub));
+    }
+    _selectWatchCursor++;
+    return value;
+  }
+
+  ProviderSubscription<S> listen<S>(
+    ProviderContainer container,
+    ProviderListenable<S> target,
+    void Function(S? previous, S next) listener, {
+    required bool fireImmediately,
+  }) {
+    if (_isUnmounted) {
+      throw StateError('Cannot use WidgetRef after widget unmount.');
+    }
+    if (!_isBuilding) {
+      final sub = container.listen<S>(
+        target,
+        listener,
+        fireImmediately: fireImmediately,
+      );
+      _lifecycleListens.add(sub);
+      return ProviderSubscription<S>(() {
+        _lifecycleListens.remove(sub);
+        sub.close();
+      }, sub.read);
+    }
+
+    final originKey = target.originKey;
+    if (target is ProviderBase<S>) {
+      _ProviderBuildListenSlot<S>? matchedPrev;
+      for (final slot in _prevListenSlots) {
+        if (!slot.consumed &&
+            !slot.isClosed &&
+            !slot.isSelect &&
+            slot.valueType == S &&
+            slot.originKey == originKey &&
+            slot is _ProviderBuildListenSlot<S>) {
+          matchedPrev = slot;
+          slot.consumed = true;
+          break;
+        }
+      }
+
+      if (matchedPrev != null) {
+        matchedPrev.listener = listener;
+        _activeListenSlots.add(matchedPrev);
+        return ProviderSubscription<S>(
+          matchedPrev.close,
+          () => matchedPrev!.sub!.read(),
+        );
+      }
+
+      final slot = _ProviderBuildListenSlot<S>(
+        originKey: originKey,
+        listener: listener,
+      );
+      slot.sub = container.listen<S>(
+        target,
+        slot.invoke,
+        fireImmediately: fireImmediately,
+      );
+      _activeListenSlots.add(slot);
+      return ProviderSubscription<S>(slot.close, () => slot.sub!.read());
+    }
+
+    final selectTarget = target as ProviderSelect<Object?, S>;
+    _SelectBuildListenSlot<S>? matchedPrev;
+    for (final slot in _prevListenSlots) {
+      if (!slot.consumed &&
+          !slot.isClosed &&
+          slot.isSelect &&
+          slot.valueType == S &&
+          slot.originKey == originKey &&
+          slot is _SelectBuildListenSlot<S>) {
+        final oldSub = slot.sub;
+        if (oldSub != null && selectTarget.rebind(oldSub)) {
+          matchedPrev = slot;
+          slot.consumed = true;
+          break;
+        }
+      }
+    }
+
+    if (matchedPrev != null) {
+      matchedPrev.listener = listener;
+      _activeListenSlots.add(matchedPrev);
+      return ProviderSubscription<S>(
+        matchedPrev.close,
+        () => matchedPrev!.sub!.read(),
+      );
+    }
+
+    final slot = _SelectBuildListenSlot<S>(
+      originKey: originKey,
+      listener: listener,
+    );
+    slot.sub = container.listen<S>(
+      target,
+      slot.invoke,
+      fireImmediately: fireImmediately,
+    );
+    _activeListenSlots.add(slot);
+    return ProviderSubscription<S>(slot.close, () => slot.sub!.read());
+  }
+
+  void disposeAll() {
+    _isBuilding = false;
+
+    for (final sub in _providerWatches.values) {
+      sub.close();
+    }
+    _providerWatches.clear();
+    _watchedKeysThisBuild.clear();
+
+    for (final slot in _selectWatchSlots) {
+      slot.sub.close();
+    }
+    _selectWatchSlots.clear();
+    _selectWatchCursor = 0;
+
+    for (final sub in _retiredSelectSubs) {
+      sub.close();
+    }
+    _retiredSelectSubs.clear();
+
+    for (final slot in _activeListenSlots) {
+      slot.close();
+    }
+    _activeListenSlots = [];
+
+    for (final slot in _prevListenSlots) {
+      if (!slot.consumed) {
+        slot.close();
+      }
+    }
+    _prevListenSlots = const [];
+
+    for (final sub in _lifecycleListens) {
+      sub.close();
+    }
+    _lifecycleListens.clear();
+  }
+}
+
+/// ------------------------------------------------------------------
 /// Consumer (stateful wrapper).
 /// Injects a [WidgetRef] into [builder] and rebuilds on watched changes.
 /// ------------------------------------------------------------------
@@ -135,16 +520,20 @@ class Consumer extends StatefulWidget {
 
 class _ConsumerState extends State<Consumer> {
   ProviderContainer? _container;
-
-  // key文字列 -> 解除関数
-  final Map<String, ProviderSubscription<dynamic>> _cancels = {};
-  final Set<String> _watchedThisBuild = {};
+  late final _WidgetSubscriptionManager _subs = _WidgetSubscriptionManager(
+    onMarkNeedsBuild: _markNeedsBuildSafely,
+  );
 
   bool _rebuildScheduled = false; // 再描画の二重スケジュール防止
 
-  /// Schedules rebuild after the current frame.
+  /// Marks dirty immediately when idle, or schedules rebuild post-frame if inside a frame.
   void _markNeedsBuildSafely() {
     if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle &&
+        !_subs.isBuilding) {
+      setState(() {});
+      return;
+    }
     if (_rebuildScheduled) return;
     _rebuildScheduled = true;
     if (!SchedulerBinding.instance.hasScheduledFrame) {
@@ -162,55 +551,33 @@ class _ConsumerState extends State<Consumer> {
     super.didChangeDependencies();
     final next = ProviderScope.of(context);
     if (!identical(_container, next)) {
-      for (final c in _cancels.values) {
-        c.close();
-      }
-      _cancels.clear();
+      _subs.disposeAll();
       _container = next;
     }
   }
 
   @override
   void dispose() {
-    for (final c in _cancels.values) {
-      c.close();
-    }
-    _cancels.clear();
+    _subs.markUnmounted();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    _watchedThisBuild.clear();
     final container = _container ?? ProviderScope.of(context);
     _container = container;
 
     final ref = _WidgetRefImpl(
       container: container,
-      onWatch: <S>(ProviderBase<S> provider) {
-        final k = provider.key.toString();
-        _watchedThisBuild.add(k);
-        if (!_cancels.containsKey(k)) {
-          // 現在値の即時通知が来ても、再描画は次フレームに延ばす
-          final cancel = container.listen<S>(provider, (_, _) {
-            if (!mounted) return;
-            _markNeedsBuildSafely();
-          });
-          _cancels[k] = cancel;
-        }
-      },
+      subs: _subs,
     );
 
-    final child = widget.builder(context, ref);
-
-    // 今回の build で参照しなかった購読を解除
-    final toRemove = _cancels.keys
-        .where((k) => !_watchedThisBuild.contains(k))
-        .toList();
-    for (final k in toRemove) {
-      _cancels.remove(k)?.close();
+    _subs.beginBuild();
+    try {
+      return widget.builder(context, ref);
+    } finally {
+      _subs.endBuild();
     }
-    return child;
   }
 }
 
@@ -238,15 +605,19 @@ class ConsumerWidgetElement extends ComponentElement {
   ConsumerWidgetElement(ConsumerWidget super.widget);
 
   ProviderContainer? _container;
-
-  // key文字列 -> 解除関数
-  final Map<String, ProviderSubscription<dynamic>> _cancels = {};
-  final Set<String> _watchedThisBuild = {};
+  late final _WidgetSubscriptionManager _subs = _WidgetSubscriptionManager(
+    onMarkNeedsBuild: _markNeedsBuildSafely,
+  );
 
   bool _rebuildScheduled = false;
 
   void _markNeedsBuildSafely() {
     if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle &&
+        !_subs.isBuilding) {
+      markNeedsBuild();
+      return;
+    }
     if (_rebuildScheduled) return;
     _rebuildScheduled = true;
     if (!SchedulerBinding.instance.hasScheduledFrame) {
@@ -262,10 +633,7 @@ class ConsumerWidgetElement extends ComponentElement {
   @override
   /// Releases provider subscriptions when the element is removed.
   void unmount() {
-    for (final c in _cancels.values) {
-      c.close();
-    }
-    _cancels.clear();
+    _subs.markUnmounted();
     super.unmount();
   }
 
@@ -273,7 +641,8 @@ class ConsumerWidgetElement extends ComponentElement {
   /// Triggers a rebuild when the widget configuration changes.
   void update(covariant ConsumerWidget newWidget) {
     super.update(newWidget);
-    markNeedsBuild();
+    assert(widget == newWidget);
+    rebuild(force: true);
   }
 
   @override
@@ -282,41 +651,22 @@ class ConsumerWidgetElement extends ComponentElement {
     // Inherited を取得（依存関係を張るため build 内で取得）
     final next = ProviderScope.of(this);
     if (!identical(_container, next)) {
-      for (final c in _cancels.values) {
-        c.close();
-      }
-      _cancels.clear();
+      _subs.disposeAll();
       _container = next;
     }
 
-    _watchedThisBuild.clear();
-
     final ref = _WidgetRefImpl(
       container: _container!,
-      onWatch: <S>(ProviderBase<S> provider) {
-        final k = provider.key.toString();
-        _watchedThisBuild.add(k);
-        if (!_cancels.containsKey(k)) {
-          final cancel = _container!.listen<S>(provider, (_, _) {
-            _markNeedsBuildSafely();
-          });
-          _cancels[k] = cancel;
-        }
-      },
+      subs: _subs,
     );
 
     final w = widget as ConsumerWidget;
-    final child = w.build(this, ref);
-
-    // 今回の build で参照しなかった購読を解除
-    final toRemove = _cancels.keys
-        .where((k) => !_watchedThisBuild.contains(k))
-        .toList();
-    for (final k in toRemove) {
-      _cancels.remove(k)?.close();
+    _subs.beginBuild();
+    try {
+      return w.build(this, ref);
+    } finally {
+      _subs.endBuild();
     }
-
-    return child;
   }
 }
 
@@ -337,8 +687,9 @@ abstract class ConsumerStatefulWidget extends StatefulWidget {
 /// State base class that exposes [ref] for provider access.
 abstract class ConsumerState<T extends ConsumerStatefulWidget>
     extends State<T> {
-  /// Returns the [WidgetRef] scoped to this element.
-  WidgetRef get ref => (context as ConsumerStatefulElement)._ensureRef();
+  /// Returns the [WidgetRef] scoped to this element (safe in `initState`, `build`, and callbacks).
+  WidgetRef get ref =>
+      (context as ConsumerStatefulElement)._ensureRef(listen: false);
 }
 
 /// Element that injects a [WidgetRef] into [ConsumerState].
@@ -348,15 +699,19 @@ class ConsumerStatefulElement extends StatefulElement {
 
   ProviderContainer? _container;
   WidgetRef? _ref;
-
-  // key文字列 -> 解除関数
-  final Map<String, ProviderSubscription<dynamic>> _cancels = {};
-  final Set<String> _watchedThisBuild = {};
+  late final _WidgetSubscriptionManager _subs = _WidgetSubscriptionManager(
+    onMarkNeedsBuild: _markNeedsBuildSafely,
+  );
 
   bool _rebuildScheduled = false;
 
   void _markNeedsBuildSafely() {
     if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle &&
+        !_subs.isBuilding) {
+      markNeedsBuild();
+      return;
+    }
     if (_rebuildScheduled) return;
     _rebuildScheduled = true;
     if (!SchedulerBinding.instance.hasScheduledFrame) {
@@ -373,62 +728,41 @@ class ConsumerStatefulElement extends StatefulElement {
   @override
   /// Releases provider subscriptions when the element is removed.
   void unmount() {
-    for (final c in _cancels.values) {
-      c.close();
-    }
-    _cancels.clear();
+    _subs.markUnmounted();
     super.unmount();
   }
 
   @override
-  /// Marks the element for rebuild when the widget updates.
-  void update(covariant ConsumerStatefulWidget newWidget) {
-    super.update(newWidget);
-    markNeedsBuild();
+  /// Ensures the ref exists and tracks the nearest scope before rebuild.
+  void performRebuild() {
+    _ensureRef(listen: true);
+    super.performRebuild();
   }
 
   @override
-  /// Ensures the ref exists and tracks watched providers for this rebuild.
-  void performRebuild() {
-    _ensureRef();
-
-    // 今回のbuildで参照された provider を計測するためリセット
-    _watchedThisBuild.clear();
-
-    // ← ここで「state.build(...)」は呼ばず、フレームワークに任せる
-    super.performRebuild();
-
-    // 今回のbuildで参照されなかった購読を解除
-    final toRemove = _cancels.keys
-        .where((k) => !_watchedThisBuild.contains(k))
-        .toList();
-    for (final k in toRemove) {
-      _cancels.remove(k)?.close();
+  /// Builds [ConsumerState] while tracking watched and build-listened providers.
+  Widget build() {
+    _subs.beginBuild();
+    try {
+      return super.build();
+    } finally {
+      _subs.endBuild();
     }
   }
 
-  WidgetRef _ensureRef() {
-    final newContainer = ProviderScope.of(this);
+  WidgetRef _ensureRef({required bool listen}) {
+    if (!mounted && _ref != null) {
+      return _ref!;
+    }
+    final newContainer = ProviderScope.of(this, listen: listen);
     if (!identical(newContainer, _container)) {
-      for (final c in _cancels.values) {
-        c.close();
-      }
-      _cancels.clear();
+      _subs.disposeAll();
       _container = newContainer;
       _ref = null;
     }
     _ref ??= _WidgetRefImpl(
       container: _container!,
-      onWatch: <S>(ProviderBase<S> provider) {
-        final k = provider.key.toString();
-        _watchedThisBuild.add(k);
-        if (!_cancels.containsKey(k)) {
-          final cancel = _container!.listen<S>(provider, (_, _) {
-            _markNeedsBuildSafely();
-          });
-          _cancels[k] = cancel;
-        }
-      },
+      subs: _subs,
     );
     return _ref!;
   }
@@ -437,32 +771,36 @@ class ConsumerStatefulElement extends StatefulElement {
 /// ------------------------------------------------------------------
 /// WidgetRef API
 /// ------------------------------------------------------------------
-/// Public API for reading and watching providers in widgets.
+/// Public API for reading, watching, and listening to providers in widgets.
 abstract class WidgetRef {
   /// The current [ProviderContainer].
   ProviderContainer get container;
 
-  /// Watches [provider] and rebuilds when it changes.
-  S watch<S>(ProviderBase<S> provider);
-  /// Reads the current value of [provider] without subscribing.
-  S read<S>(ProviderBase<S> provider);
+  /// Watches [provider] (or a `.select(...)` slice) and rebuilds when it changes.
+  S watch<S>(ProviderListenable<S> provider);
+  /// Reads the current value of [provider] (or a `.select(...)` slice) without subscribing.
+  S read<S>(ProviderListenable<S> provider);
 
   /// Invokes a mutation call in this container.
   Future<R> invoke<R, S>(Call<R, S> call);
 
-  /// Reads a scoped value from the nearest [ProviderScope].
+  /// Reads a scoped value from the nearest [ProviderScope] (or ancestor scopes).
   T scope<T>(Scope<T> token);
 
-  /// Listens to [provider] without tying the subscription to rebuilds.
+  /// Listens to [provider] without tying the subscription to widget rebuilds or unmount.
+  /// The caller is responsible for closing the returned [ProviderSubscription].
   ProviderSubscription<S> listenManual<S>(
-    ProviderBase<S> provider,
+    ProviderListenable<S> provider,
     void Function(S? previous, S next) listener, {
     bool fireImmediately = false,
   });
 
-  /// Listens to [provider] changes and returns a subscription handle.
+  /// Safely listens to [provider] (or a `.select(...)` slice) for the widget's lifecycle.
+  ///
+  /// Safe to call directly inside `build()` without duplicate subscriptions across rebuilds,
+  /// and automatically cancelled when the widget unmounts (or when removed from `build()`).
   ProviderSubscription<S> listen<S>(
-    ProviderBase<S> provider,
+    ProviderListenable<S> provider,
     void Function(S? previous, S next) listener, {
     bool fireImmediately = false,
   });
@@ -474,30 +812,27 @@ abstract class WidgetRef {
   /// Rebuilds an async [AsyncProvider] and returns its new future value.
   Future<T> refreshValue<T>(
     AsyncProvider<T> provider, {
-      bool keepPrevious = true,
+    bool keepPrevious = true,
   });
 }
 
 class _WidgetRefImpl implements WidgetRef {
   _WidgetRefImpl({
     required this.container,
-    required void Function<S>(ProviderBase<S>) onWatch,
-  }) : _onWatch = onWatch;
+    required _WidgetSubscriptionManager subs,
+  }) : _subs = subs;
 
   @override
   final ProviderContainer container;
 
-  final void Function<S>(ProviderBase<S>) _onWatch;
+  final _WidgetSubscriptionManager _subs;
 
   @override
-  S watch<S>(ProviderBase<S> provider) {
-    _onWatch(provider);
-    // スナップショットを返す（購読自体は onWatch 側で確立）
-    return container.read(provider);
-  }
+  S watch<S>(ProviderListenable<S> provider) =>
+      _subs.watch<S>(container, provider);
 
   @override
-  S read<S>(ProviderBase<S> provider) => container.read(provider);
+  S read<S>(ProviderListenable<S> provider) => container.read<S>(provider);
 
   @override
   Future<R> invoke<R, S>(Call<R, S> call) => container.invoke(call);
@@ -507,7 +842,7 @@ class _WidgetRefImpl implements WidgetRef {
 
   @override
   ProviderSubscription<S> listenManual<S>(
-    ProviderBase<S> provider,
+    ProviderListenable<S> provider,
     void Function(S? previous, S next) listener, {
     bool fireImmediately = false,
   }) {
@@ -520,11 +855,12 @@ class _WidgetRefImpl implements WidgetRef {
 
   @override
   ProviderSubscription<S> listen<S>(
-    ProviderBase<S> provider,
+    ProviderListenable<S> provider,
     void Function(S? previous, S next) listener, {
     bool fireImmediately = false,
   }) {
-    return listenManual<S>(
+    return _subs.listen<S>(
+      container,
       provider,
       listener,
       fireImmediately: fireImmediately,

@@ -8,13 +8,14 @@
 - **API の簡素化**：`ref.invoke(provider.method())` で更新、`Scope` による簡易 DI  
 - **Future/Stream 統合**：`AsyncProvider` ひとつで `Future` と `Stream` を扱い、再購読/破棄も厳密管理  
 - **autoDispose**：未購読時に自動破棄（遅延可）  
-- **並行実行制御**：`concurrent / queue / restart / dropLatest` を標準でサポート
+- **並行実行制御**：`concurrent / queue / restart / dropLatest` を標準でサポート  
+- **部分購読 `select`・ネスト `ProviderScope` 対応**：`provider.select(...)`、`build()` 直呼び出し安全な `ref.listen(...)`、親子 `ProviderContainer` 継承、`container.reset()` を標準サポート
 
 ---
 
 ## 目次
 
-- [mini\_riverpod — Usage Guide](#miniriverpod--usage-guide)
+- [miniriverpod — Usage Guide](#miniriverpod--usage-guide)
   - [目次](#目次)
   - [最初の一歩](#最初の一歩)
   - [Provider（同期）](#provider同期)
@@ -238,9 +239,9 @@ class RenameButton extends ConsumerWidget {
 * `dropLatest`：**実行中は新規を即ドロップ**。呼び出し側に `DroppedMutation` を投げる
 
 > いずれも `ref.invoke(...)` 側で `try/catch` して握りつぶす・通知する等を選べます。
-> `ProviderContainer.dispose()` は実行中の mutation を**停止**しませんが、
-> 破棄後に完了した `queue / restart / dropLatest` は `CancelledMutation` 扱いになります。
-> `concurrent` は完了します。
+> `ProviderContainer.dispose()`（および `reset()`）は実行中の Dart `Future` を強制中断しませんが、
+> 破棄・リセット後に完了した `queue / restart / dropLatest` は `CancelledMutation` 扱いになり、
+> `concurrent` は `ref.state` 更新・`ref.emit`・`ref.checkCancelled()` を呼ばない限り戻り値を返します（これらを呼んだ場合は状態を汚染せず `CancelledMutation` を投げます）。
 
 ---
 
@@ -405,7 +406,7 @@ Consumer(
 );
 ```
 
-> **内部で「変更時の再描画」を常にポストフレームにデバウンス**するため、
+> **内部で「変更時の再描画」をスケジューラ待機時（idle）は即時マーク、ビルド・フレーム処理中はポストフレームへ自動振り分け**するため、
 > 「build 中の setState」例外は発生しません。
 
 ### ConsumerWidget（Riverpod 互換）
@@ -540,7 +541,7 @@ testWidgets('autoDispose demo', (tester) async {
 
 ### 「build 中の setState」例外
 
-* miniriverpod の `Consumer/ConsumerWidget/ConsumerState` は**更新通知を次フレームにデバウンス**します。
+* miniriverpod の `Consumer/ConsumerWidget/ConsumerState` は**スケジューラ待機時は即時再ビルド予約し、ビルド・フレーム処理中は更新通知をポストフレームへ遅延**します。
 * もし独自で `ProviderContainer.listen` を呼ぶ場合、**ビルド中に `setState` を直接呼ばず**
   `WidgetsBinding.instance.addPostFrameCallback` で**ポストフレーム**に回してください。
 
@@ -629,18 +630,21 @@ class App extends ConsumerWidget {
 
 * `Provider<T>((ref) => T, {autoDispose, autoDisposeDelay})`
 * `AsyncProvider<T>((ref) async => T, {autoDispose, autoDisposeDelay})`
-* `Provider.args(args)` / `AsyncProvider.args(args)`（サブクラス用）
-* `ref.watch(provider)` / `ref.listen(provider, listener)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
+* `Provider.args(args)` / `AsyncProvider.args(args)`（サブクラス用・ハッシュ衝突ゼロ＆Web/Wasmミニファイ安全 `ProviderKey`）
+* `provider.select((state) => slice, {equals})`（`ProviderListenable<Selected>` 部分購読）
+* `ref.watch(providerOrSelect)` / `ref.read(providerOrSelect)` / `ref.listen(providerOrSelect, listener)` / `ref.scope(scopeToken)` / `ref.invoke(call)`
 * `ref.invalidate(provider, {keepPrevious})` / `ref.refresh(provider)` / `ref.refreshValue(asyncProvider, {keepPrevious})`
 * `ref.onDispose(cb)` / `ref.keepAlive()` / `ref.emit(stream)`（AsyncProvider 内）
-* `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError`（`valueOrNull` あり）
+* `ProviderContainer({parent, overrides, observers})` / `container.reset()` / `container.dispose()`
+* `AsyncValue<T> = AsyncLoading / AsyncData / AsyncError`（`hasValue`、`valueOrNull`、nullable 安全な `requireValue`）
 * **ミューテーション**：`mutation<T>(#symbol)` → `mutate(token, (ref) async { ... }, concurrency: ...)`
 * **並行制御**：`Concurrency.concurrent | queue | restart | dropLatest`
 * **スコープ**：`Scope<T>.required(name)` → `overrideWithValue(value)`
 
 ### Flutter
 
-* `ProviderScope(child: ...)`（`container:` 渡さない場合は自動 `dispose()`）
+* `ProviderScope(overrides: [...], child: ...)`（ネスト時は親 `ProviderScope` を自動継承、`container:` 渡さない場合は自動 `dispose()`、`ProviderScope.of` / `ProviderScope.maybeOf`）
+* `WidgetRef.watch(providerOrSelect)` / `WidgetRef.listen(providerOrSelect, listener)`（`build()` 内直呼び出し安全・アンマウント時自動解除） / `WidgetRef.listenManual(...)`
 * `Consumer(builder: (context, ref) { ... })`
 * `ConsumerWidget.build(BuildContext, WidgetRef)`
 * `ConsumerStatefulWidget` + `ConsumerState`（`ref` プロパティ注入）

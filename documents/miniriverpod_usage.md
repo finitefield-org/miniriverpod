@@ -1,6 +1,6 @@
-# mini_riverpod Usage Guide (English)
+# miniriverpod Usage Guide (English)
 
-mini_riverpod is a lightweight, Riverpod-style state management library.
+miniriverpod is a lightweight, Riverpod-style state management library.
 It has a single-file core for Dart and a thin Flutter binding layer.
 Key goals are no codegen, simple APIs, and consistent async handling.
 
@@ -234,12 +234,19 @@ if (cached != null) return cached;
 ref.cacheSet(#me, user);
 ```
 
+## Selective subscriptions (`select`) and nested scopes
+
+- `provider.select((state) => slice, equals: ...)` subscribes only to derived slices (chainable).
+- `WidgetRef.listen(...)` is safe inside `build()` and auto-cancels on unmount; use `WidgetRef.listenManual(...)` when managing a `ProviderSubscription` manually.
+- Nested `ProviderScope` widgets (or `ProviderContainer(parent: ...)`) inherit ancestor providers and localize providers that depend on overridden scopes or providers.
+- `container.reset()` purges cached state, cancels in-flight mutations, disposes unwatched nodes, and rebuilds externally watched providers fresh.
+
 ## Flutter APIs
 
-- `ProviderScope` wraps the app. If you pass a `container`, you must dispose it.
+- `ProviderScope` wraps the app. If you pass a `container`, you must dispose it (or use `UncontrolledProviderScope`).
 - `Consumer` provides a builder with `WidgetRef`.
 - `ConsumerWidget` and `ConsumerStatefulWidget` are Riverpod-compatible.
-- Rebuilds are debounced to the next frame to avoid "setState during build".
+- Rebuilds mark dirty immediately when the scheduler is idle, and defer to post-frame during active build/frame phases to avoid "setState during build".
 
 ## Testing
 
@@ -262,8 +269,7 @@ dispose it at the end of the test.
 
 ## Troubleshooting
 
-- setState during build: `Consumer` and related widgets schedule rebuilds
-  post-frame. If you manually listen, use post-frame callbacks to call setState.
+- setState during build: `Consumer` and related widgets mark dirty immediately when idle and defer to post-frame during active frame/build phases. If you manually listen via `ProviderContainer.listen` / `listenManual`, use post-frame callbacks when calling `setState` during a build.
 - Streams: prefer `ref.emit(stream)` to ensure strict cancellation; if you
   manage a `StreamController`, close it in `ref.onDispose`.
 

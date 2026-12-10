@@ -3422,6 +3422,1330 @@ void main() {
       c.dispose();
     });
   });
+
+  group('v0.1.0 upgrades: AsyncValue nullable requireValue & equality', () {
+    test('AsyncData<String?>(null).requireValue returns null and hasValue is true', () {
+      const dataNull = AsyncData<String?>(null);
+      expect(dataNull.hasValue, isTrue);
+      expect(dataNull.isLoading, isFalse);
+      expect(dataNull.hasError, isFalse);
+      expect(dataNull.requireValue, isNull);
+
+      const loading = AsyncLoading<String?>();
+      expect(loading.hasValue, isFalse);
+      expect(() => loading.requireValue, throwsStateError);
+
+      final st = StackTrace.current;
+      final err = AsyncError<String?>('boom', st);
+      expect(err.hasValue, isFalse);
+      expect(() => err.requireValue, throwsStateError);
+
+      expect(const AsyncData<int>(42), equals(const AsyncData<int>(42)));
+      expect(
+        const AsyncData<int>(42, isRefreshing: true),
+        isNot(equals(const AsyncData<int>(42))),
+      );
+      expect(
+        const AsyncLoading<int>(previous: 1),
+        equals(const AsyncLoading<int>(previous: 1)),
+      );
+      expect(AsyncError<int>('e', st), equals(AsyncError<int>('e', st)));
+    });
+  });
+
+  group('v0.1.0 upgrades: ProviderKey collision immunity & Set hashing', () {
+    test('distinct args with identical hashCode produce distinct ProviderKeys and isolated nodes', () {
+      const a = _CollidingArg('alpha');
+      const b = _CollidingArg('beta');
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(b)));
+
+      final pA = _CollidingFamilyProvider(a);
+      final pB = _CollidingFamilyProvider(b);
+
+      expect(pA.key.argsHash, equals(pB.key.argsHash));
+      expect(pA.key, isNot(equals(pB.key)));
+
+      final c = ProviderContainer();
+      expect(c.read(pA), 'val:alpha');
+      expect(c.read(pB), 'val:beta');
+      c.dispose();
+    });
+
+    test('Set args are order-independent in ProviderKey', () {
+      final p1 = _RecordPositionalProvider(({1, 2, 3},));
+      final p2 = _RecordPositionalProvider(({3, 1, 2},));
+      final p3 = _RecordPositionalProvider(({1, 2, 4},));
+
+      expect(p1.key, equals(p2.key));
+      expect(p1.key, isNot(equals(p3.key)));
+    });
+  });
+
+  group('v0.1.0 upgrades: Provider.select & updateShouldNotify', () {
+    test('container.read, container.listen, chained select, and custom equals work on Provider.select', () async {
+      final form = Provider<({String title, int total, List<int> tags})>(
+        (_) => (title: 'Draft', total: 100, tags: [1, 2]),
+      );
+      final tok = form.mutation<void>(#edit);
+
+      Call<void, ({String title, int total, List<int> tags})> updateTo(
+        ({String title, int total, List<int> tags}) next,
+      ) => form.mutate(tok, (ref) async {
+        ref.state = next;
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(form.select((s) => s.title)), 'Draft');
+
+      // Chained select
+      final titleLen = form.select((s) => s.title).select((t) => t.length);
+      expect(c.read(titleLen), 5);
+
+      final titleEvents = <(String?, String)>[];
+      final subTitle = c.listen<String>(
+        form.select((s) => s.title),
+        (prev, next) => titleEvents.add((prev, next)),
+      );
+
+      final tagsEvents = <int>[];
+      final subTags = c.listen<List<int>>(
+        form.select(
+          (s) => s.tags,
+          equals: (prev, next) =>
+              prev.length == next.length &&
+              List<bool>.generate(prev.length, (i) => prev[i] == next[i]).every((x) => x),
+        ),
+        (_, next) => tagsEvents.add(next.length),
+      );
+
+      // Update total only -> neither title nor tags listener fires
+      await c.invoke(updateTo((title: 'Draft', total: 250, tags: [1, 2])));
+      await Future<void>.delayed(Duration.zero);
+      expect(titleEvents, isEmpty);
+      expect(tagsEvents, isEmpty);
+
+      // Update title -> title listener fires, tags listener stays quiet
+      await c.invoke(updateTo((title: 'Issued', total: 250, tags: [1, 2])));
+      await Future<void>.delayed(Duration.zero);
+      expect(titleEvents, [('Draft', 'Issued')]);
+      expect(c.read(titleLen), 6);
+      expect(tagsEvents, isEmpty);
+
+      // Update tags content -> tags listener fires
+      await c.invoke(updateTo((title: 'Issued', total: 250, tags: [1, 2, 3])));
+      await Future<void>.delayed(Duration.zero);
+      expect(tagsEvents, [3]);
+
+      subTitle.close();
+      subTags.close();
+      c.dispose();
+    });
+
+    test('Ref.watch(provider.select(...)) only rebuilds derived provider when selected slice changes', () async {
+      final user = Provider<({String name, int clicks})>(
+        (_) => (name: 'Alice', clicks: 0),
+      );
+      final tok = user.mutation<void>(#mut);
+
+      var derivedBuilds = 0;
+      final greeting = Provider<String>((ref) {
+        derivedBuilds++;
+        final name = ref.watch(user.select((u) => u.name));
+        return 'Hello, $name';
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(greeting), 'Hello, Alice');
+      expect(derivedBuilds, 1);
+
+      // Increment clicks 3 times without changing name
+      for (var i = 1; i <= 3; i++) {
+        await c.invoke(
+          user.mutate(tok, (ref) async {
+            ref.state = (name: 'Alice', clicks: i);
+          }),
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(derivedBuilds, 1);
+      expect(c.read(greeting), 'Hello, Alice');
+
+      // Now change name -> greeting rebuilds once
+      await c.invoke(
+        user.mutate(tok, (ref) async {
+          ref.state = (name: 'Bob', clicks: 3);
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(greeting), 'Hello, Bob');
+      expect(derivedBuilds, 2);
+
+      c.dispose();
+    });
+
+    test('equal state writes do not trigger redundant notifications', () async {
+      final counter = Provider<int>((_) => 10);
+      final tok = counter.mutation<void>(#set);
+      final c = ProviderContainer();
+      final seen = <int>[];
+      final sub = c.listen<int>(counter, (_, next) => seen.add(next));
+
+      await c.invoke(counter.mutate(tok, (ref) async => ref.state = 10));
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, isEmpty);
+
+      await c.invoke(counter.mutate(tok, (ref) async => ref.state = 11));
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, [11]);
+
+      sub.close();
+      c.dispose();
+    });
+  });
+
+  group('v0.1.0 upgrades: Parent-child ProviderContainer hierarchy', () {
+    test('child inherits parent scopes & shared providers while localizing overridden dependencies', () async {
+      const tenantScope = Scope<String>.required('tenant');
+      const rowScope = Scope<String>.required('row');
+
+      var tenantSessionBuilds = 0;
+      final tenantSession = Provider<String>((ref) {
+        tenantSessionBuilds++;
+        return 'session:${ref.scope(tenantScope)}';
+      });
+
+      final placeholderRowId = Provider<int>(
+        (_) => throw UnimplementedError('must override rowId in child'),
+      );
+      final derivedRowLabel = Provider<String>((ref) {
+        final session = ref.watch(tenantSession);
+        final rowName = ref.scope(rowScope);
+        final rowId = ref.watch(placeholderRowId);
+        return '$session/$rowName#$rowId';
+      });
+
+      final sharedCounter = Provider<int>((_) => 0);
+      final incTok = sharedCounter.mutation<int>(#inc);
+
+      final root = ProviderContainer(
+        overrides: [tenantScope.overrideWithValue('T-001')],
+      );
+      final child1 = ProviderContainer(
+        parent: root,
+        overrides: [
+          rowScope.overrideWithValue('RowA'),
+          placeholderRowId.overrideWithValue(1),
+        ],
+      );
+      final child2 = ProviderContainer(
+        parent: root,
+        overrides: [
+          rowScope.overrideWithValue('RowB'),
+          placeholderRowId.overrideWithValue(2),
+        ],
+      );
+
+      // Shared provider builds only once on root
+      expect(child1.read(tenantSession), 'session:T-001');
+      expect(child2.read(tenantSession), 'session:T-001');
+      expect(root.read(tenantSession), 'session:T-001');
+      expect(tenantSessionBuilds, 1);
+
+      // Derived providers depending on child Scope / UnimplementedError Provider localize cleanly
+      expect(child1.read(derivedRowLabel), 'session:T-001/RowA#1');
+      expect(child2.read(derivedRowLabel), 'session:T-001/RowB#2');
+
+      // Mutations on shared provider from child update root and all siblings
+      await child1.invoke(
+        sharedCounter.mutate(incTok, (ref) async {
+          final next = ref.state + 5;
+          ref.state = next;
+          return next;
+        }),
+      );
+      expect(root.read(sharedCounter), 5);
+      expect(child2.read(sharedCounter), 5);
+
+      // Disposing child1 does not dispose root's shared nodes
+      child1.dispose();
+      expect(root.isDisposed, isFalse);
+      expect(child2.read(tenantSession), 'session:T-001');
+      expect(child2.read(sharedCounter), 5);
+
+      child2.dispose();
+      root.dispose();
+    });
+
+    test('parent provider update invalidates localized child dependent provider', () async {
+      final globalRate = Provider<int>((_) => 2);
+      final rateTok = globalRate.mutation<void>(#rate);
+      final rowAmount = Provider<int>((_) => throw UnimplementedError());
+      final rowTotal = Provider<int>(
+        (ref) => ref.watch(globalRate) * ref.watch(rowAmount),
+      );
+
+      final root = ProviderContainer();
+      final child = ProviderContainer(
+        parent: root,
+        overrides: [rowAmount.overrideWithValue(10)],
+      );
+
+      expect(child.read(rowTotal), 20);
+
+      await root.invoke(
+        globalRate.mutate(rateTok, (ref) async {
+          ref.state = 3;
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(child.read(rowTotal), 30);
+
+      child.dispose();
+      root.dispose();
+    });
+  });
+
+  group('v0.1.0 upgrades: ProviderContainer.reset & post-dispose safety', () {
+    test('reset() purges unwatched/keepAlive state, cancels in-flight mutations, and resets watched nodes without previous leak', () async {
+      var sessionSeed = 'TenantA';
+      var unwatchedDisposed = 0;
+      final unwatched = Provider<String>((ref) {
+        ref.keepAlive();
+        ref.onDispose(() => unwatchedDisposed++);
+        return 'secret:$sessionSeed';
+      }, autoDispose: true);
+
+      final asyncDoc = AsyncProvider<String>((_) async {
+        final captured = sessionSeed;
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        return 'doc:$captured';
+      });
+
+      final form = Provider<String>((_) => 'init:$sessionSeed');
+      final saveTok = form.mutation<String>(#save);
+      final saveGate = Completer<void>();
+
+      final c = ProviderContainer();
+      expect(c.read(unwatched), 'secret:TenantA');
+
+      // Watch asyncDoc and form
+      final docEvents = <AsyncValue<String>>[];
+      final subDoc = c.listen<AsyncValue<String>>(
+        asyncDoc,
+        (_, next) => docEvents.add(next),
+      );
+      final subTok = c.listen<MutationState<String>>(saveTok, (_, _) {});
+      expect(await c.read(asyncDoc.future), 'doc:TenantA');
+
+      // Start an in-flight concurrent mutation that checks cancellation / writes state
+      late Ref<String> capturedMutationRef;
+      final inflight = c.invoke(
+        form.mutate(saveTok, (ref) async {
+          capturedMutationRef = ref;
+          await saveGate.future;
+          ref.state = 'stale-write-from-TenantA';
+          return 'done';
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(saveTok), isA<PendingMutationState<String>>());
+
+      // Switch workspace -> reset container!
+      sessionSeed = 'TenantB';
+      c.reset();
+
+      // Unwatched keepAlive node was immediately disposed and purged from RAM
+      expect(unwatchedDisposed, 1);
+      // In-flight pre-reset mutation sees isCancelled == true
+      expect(capturedMutationRef.isCancelled, isTrue);
+      // Watched mutation token returned to Idle
+      expect(c.read(saveTok), isA<IdleMutationState<String>>());
+      // Watched AsyncProvider transitioned to AsyncLoading(previous: null) with ZERO TenantA data retained
+      final postResetSnap = c.read(asyncDoc);
+      expect(postResetSnap, isA<AsyncLoading<String>>());
+      expect((postResetSnap as AsyncLoading<String>).previous, isNull);
+
+      // Complete stale mutation -> throws CancelledMutation on state write and does NOT pollute TenantB
+      saveGate.complete();
+      await expectLater(inflight, throwsA(isA<CancelledMutation>()));
+      expect(c.read(form), 'init:TenantB');
+      expect(c.read(saveTok), isA<IdleMutationState<String>>());
+
+      // AsyncProvider finishes rebuilding for TenantB
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect((c.read(asyncDoc) as AsyncData<String>).value, 'doc:TenantB');
+
+      subDoc.close();
+      subTok.close();
+      c.dispose();
+    });
+  });
+
+  group('Review Round 1 regressions', () {
+    test('overridden provider watching dependency updates and notifies dependents across invalidate/reset', () async {
+      var seed = 10;
+      var localBump = 0;
+      final dep = Provider<int>((_) => seed);
+      final target = Provider<int>((_) => 0);
+      final derived = Provider<int>((ref) => ref.watch(target) * 2);
+
+      var overrideDisposed = 0;
+      final c = ProviderContainer(
+        overrides: [
+          target.overrideWith((ref) {
+            ref.onDispose(() => overrideDisposed++);
+            return ref.watch(dep) + (++localBump);
+          }),
+        ],
+      );
+
+      final seenDerived = <int>[];
+      final sub = c.listen<int>(derived, (_, next) => seenDerived.add(next));
+      expect(c.read(derived), 22); // (10 + 1) * 2
+
+      // Updating dep must invalidate overridden target and propagate to derived
+      seed = 20;
+      c.invalidate(dep);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(target), 22); // 20 + 2
+      expect(c.read(derived), 44);
+      expect(seenDerived, [44]);
+      expect(overrideDisposed, 1);
+
+      // Direct invalidate on overridden target must notify derived
+      c.invalidate(target);
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(target), 23); // 20 + 3
+      expect(c.read(derived), 46);
+      expect(seenDerived, [44, 46]);
+
+      // reset() must reset watched overridden target & derived without phantom nodes
+      seed = 5;
+      localBump = 0;
+      c.reset();
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(target), 6); // 5 + 1
+      expect(c.read(derived), 12);
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('notifier mutation on overridden subclass instance mutates canonical node', () async {
+      final origin = _MutableCounterProvider();
+      final override = _MutableCounterProvider();
+      final c = ProviderContainer(overrides: [origin.overrideWith(override)]);
+
+      expect(c.read(origin), 0);
+      final notifier = c.read(origin.notifier);
+      expect(identical(notifier, override), isTrue);
+
+      await c.invoke(notifier.add(7));
+      expect(c.read(origin), 7);
+
+      c.dispose();
+    });
+
+    test('AsyncProvider subclass supports overrideWith, overrideWithValue, and refreshValue', () async {
+      final p1 = _AsyncFamilyProvider(1);
+      final p2 = _AsyncFamilyProvider(2);
+      final c = ProviderContainer(
+        overrides: [
+          p1.overrideWith((ref) async => 100),
+          p2.overrideWithValue(const AsyncData<int>(200)),
+        ],
+      );
+
+      expect(await c.read(p1.future), 100);
+      expect((c.read(p2) as AsyncData<int>).value, 200);
+      expect(await c.refreshValue(p1), 100);
+      expect(await c.refreshValue(p2), 200);
+
+      c.dispose();
+    });
+
+    test('AsyncProvider with async builder localizes cleanly to child container without parent error', () async {
+      const rowScope = Scope<String>.required('row');
+      final rowId = Provider<int>((_) => throw UnimplementedError());
+      final asyncRow = AsyncProvider<String>((ref) async {
+        final name = ref.scope(rowScope);
+        final id = ref.watch(rowId);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        return '$name#$id';
+      });
+
+      final rootObserver = _RecordingObserver();
+      final root = ProviderContainer(observers: [rootObserver]);
+      final child = ProviderContainer(
+        parent: root,
+        overrides: [
+          rowScope.overrideWithValue('Item'),
+          rowId.overrideWithValue(7),
+        ],
+      );
+
+      expect(await child.read(asyncRow.future), 'Item#7');
+      expect((child.read(asyncRow) as AsyncData<String>).value, 'Item#7');
+      expect(rootObserver.adds, isEmpty);
+      expect(rootObserver.fails, isEmpty);
+
+      child.dispose();
+      root.dispose();
+    });
+
+    test('AsyncProvider detects dependency updates while initial Future is still loading and ignores stale build deps', () async {
+      var base = 1;
+      final depA = Provider<int>((_) => base);
+      final depB = Provider<int>((_) => 100);
+      final gates = <Completer<int>>[];
+      var buildNum = 0;
+
+      final asyncProv = AsyncProvider<int>((ref) async {
+        final currentBuild = ++buildNum;
+        final val = currentBuild == 1 ? ref.watch(depA) : ref.watch(depB);
+        final gate = Completer<int>();
+        gates.add(gate);
+        final extra = await gate.future;
+        return val + extra;
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(asyncProv), isA<AsyncLoading<int>>());
+      expect(buildNum, 1);
+
+      // Update depA while build #1 is still awaiting gates[0]
+      base = 2;
+      c.invalidate(depA);
+      await Future<void>.delayed(Duration.zero);
+
+      // Build #2 must have started immediately!
+      expect(buildNum, 2);
+
+      // Finish build #2 first
+      gates[1].complete(5);
+      await Future<void>.delayed(Duration.zero);
+      expect((c.read(asyncProv) as AsyncData<int>).value, 105);
+
+      // Now finish stale build #1 -> must NOT overwrite state OR dependencies!
+      gates[0].complete(999);
+      await Future<void>.delayed(Duration.zero);
+      expect((c.read(asyncProv) as AsyncData<int>).value, 105);
+
+      // Updating depA again must NOT trigger rebuild since build #2 only watched depB
+      base = 3;
+      c.invalidate(depA);
+      await Future<void>.delayed(Duration.zero);
+      expect(buildNum, 2);
+
+      c.dispose();
+    });
+
+    test('refreshValue completing after container.dispose does not throw on closed controller', () async {
+      final gate = Completer<int>();
+      var count = 0;
+      final p = AsyncProvider<int>((_) {
+        count++;
+        if (count == 1) return 1;
+        return gate.future;
+      });
+      final c = ProviderContainer();
+      expect((c.read(p) as AsyncData<int>).value, 1);
+
+      final future = c.refreshValue(p);
+      c.dispose();
+
+      gate.complete(2);
+      expect(await future, 2);
+    });
+
+    test('unmounted build Ref rejects late state/emit writes and cleans up late onDispose', () async {
+      late Ref<int> staleSyncRef;
+      var builds = 0;
+      final syncProv = Provider<int>((ref) {
+        builds++;
+        if (builds == 1) staleSyncRef = ref;
+        return builds * 10;
+      });
+
+      final c = ProviderContainer();
+      expect(c.read(syncProv), 10);
+      c.invalidate(syncProv);
+      expect(c.read(syncProv), 20);
+      expect(staleSyncRef.mounted, isFalse);
+
+      // Stale build ref cannot corrupt Build #2
+      expect(() => staleSyncRef.state = 999, throwsStateError);
+      expect(c.read(syncProv), 20);
+
+      // Late onDispose on unmounted ref runs cleanup immediately instead of attaching to Build #2
+      var lateCleaned = false;
+      staleSyncRef.onDispose(() => lateCleaned = true);
+      expect(lateCleaned, isTrue);
+
+      c.dispose();
+    });
+
+    test('failed sync Provider build cleans up onDispose, listen, and sets mounted=false', () {
+      final source = Provider<int>((_) => 1);
+      var cleaned = 0;
+      var listenCalls = 0;
+      Ref<int>? failedRef;
+
+      final failing = Provider<int>((ref) {
+        failedRef = ref;
+        ref.onDispose(() => cleaned++);
+        ref.listen<int>(source, (_, _) => listenCalls++);
+        throw StateError('fail build');
+      });
+
+      final c = ProviderContainer();
+      expect(() => c.read(failing), throwsStateError);
+      expect(cleaned, 1);
+      expect(failedRef!.mounted, isFalse);
+
+      c.invalidate(source);
+      expect(listenCalls, 0);
+      c.dispose();
+    });
+
+    test('autoDispose dependency stays alive while watched by live dependent provider', () {
+      fakeAsync((fa) {
+        var disposedA = 0;
+        var disposedB = 0;
+        final a = Provider<int>(
+          (ref) {
+            ref.onDispose(() => disposedA++);
+            return 10;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+        final b = Provider<int>(
+          (ref) {
+            ref.onDispose(() => disposedB++);
+            return ref.watch(a) + 5;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 10),
+        );
+
+        final c = ProviderContainer();
+        final subB = c.listen<int>(b, (_, _) {});
+        expect(c.read(b), 15);
+
+        // Elapsed past autoDisposeDelay -> neither a nor b may dispose while subB is active!
+        fa.elapse(const Duration(milliseconds: 50));
+        expect(disposedA, 0);
+        expect(disposedB, 0);
+
+        // Closing subB disposes b, which releases its watch on a, disposing a too!
+        subB.close();
+        fa.elapse(const Duration(milliseconds: 25));
+        expect(disposedB, 1);
+        expect(disposedA, 1);
+
+        c.dispose();
+      });
+    });
+
+    test('closing ProviderSubscription or KeepAliveLink after dispose/reset does not schedule zombie timers', () {
+      fakeAsync((fa) {
+        late KeepAliveLink staleLink;
+        var session = 1;
+        var tenantBDisposed = 0;
+        final p = Provider<int>(
+          (ref) {
+            final s = session;
+            if (s == 1) {
+              staleLink = ref.keepAlive();
+            } else {
+              ref.onDispose(() => tenantBDisposed++);
+            }
+            return s;
+          },
+          autoDispose: true,
+          autoDisposeDelay: const Duration(milliseconds: 20),
+        );
+
+        final c = ProviderContainer();
+        expect(c.read(p), 1);
+
+        session = 2;
+        c.reset();
+
+        // Mount p in session 2 with an active listener, then close staleLink from session 1
+        final sub2 = c.listen<int>(p, (_, _) {});
+        expect(c.read(p), 2);
+        staleLink.close();
+        fa.elapse(const Duration(milliseconds: 50));
+        expect(tenantBDisposed, 0);
+
+        // Also closing subscription AFTER container.dispose() leaves zero pending timers
+        c.dispose();
+        expect(tenantBDisposed, 1);
+        sub2.close();
+        fa.elapse(const Duration(milliseconds: 50));
+        expect(tenantBDisposed, 1);
+      });
+    });
+
+    test('nullable AsyncProvider<String?> holding null preserves AsyncData(null, isRefreshing: true) on keepPrevious', () async {
+      var step = 0;
+      final gate = Completer<String?>();
+      final nullableAsync = AsyncProvider<String?>((_) {
+        step++;
+        if (step == 1) return null;
+        return gate.future;
+      });
+
+      final c = ProviderContainer();
+      final s0 = c.read(nullableAsync);
+      expect(s0, isA<AsyncData<String?>>());
+      expect(s0.requireValue, isNull);
+
+      c.invalidate(nullableAsync, keepPrevious: true);
+      final s1 = c.read(nullableAsync);
+      expect(s1, isA<AsyncData<String?>>());
+      expect((s1 as AsyncData<String?>).isRefreshing, isTrue);
+      expect(s1.value, isNull);
+
+      gate.complete('loaded');
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(nullableAsync).requireValue, 'loaded');
+
+      c.dispose();
+    });
+
+    test('chained Provider.select respects upstream custom equals and skips downstream when upstream slice is unchanged', () async {
+      final state = Provider<({List<int> items, String note})>(
+        (_) => (items: [1, 2], note: 'v1'),
+      );
+      final tok = state.mutation<void>(#mut);
+
+      var downstreamCalls = 0;
+      final wrapped = state
+          .select(
+            (s) => s.items,
+            equals: (a, b) =>
+                a.length == b.length &&
+                List<bool>.generate(a.length, (i) => a[i] == b[i]).every((x) => x),
+          )
+          .select((items) {
+            downstreamCalls++;
+            // Returns a new List instance each time to test upstream gating
+            return List<int>.of(items);
+          });
+
+      final c = ProviderContainer();
+      final events = <List<int>>[];
+      final sub = c.listen<List<int>>(wrapped, (_, next) => events.add(next));
+      downstreamCalls = 0;
+
+      // Update note with structurally equal items list -> upstream equals returns true -> downstream not called!
+      await c.invoke(
+        state.mutate(tok, (ref) async {
+          ref.state = (items: [1, 2], note: 'v2');
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(downstreamCalls, 0);
+      expect(events, isEmpty);
+
+      // Update items content -> upstream changed -> downstream fires!
+      await c.invoke(
+        state.mutate(tok, (ref) async {
+          ref.state = (items: [1, 2, 3], note: 'v2');
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(downstreamCalls, 1);
+      expect(events, [
+        [1, 2, 3],
+      ]);
+
+      sub.close();
+      c.dispose();
+    });
+
+    test('ProviderObserver.didUpdateProvider fires once per state transition even with multiple listeners and diamond graph rebuilds once', () async {
+      final observer = _RecordingObserver();
+      var base = 1;
+      final a = Provider<int>((_) => base);
+      final b = Provider<int>((ref) => ref.watch(a) + 10);
+      final d = Provider<int>((ref) => ref.watch(a) + 100);
+      var diamondBuilds = 0;
+      final e = Provider<int>((ref) {
+        diamondBuilds++;
+        return ref.watch(b) + ref.watch(d);
+      });
+
+      final c = ProviderContainer(observers: [observer]);
+      final sub1 = c.listen<int>(a, (_, _) {});
+      final sub2 = c.listen<int>(a.select((v) => v * 2), (_, _) {});
+      final sub3 = c.listen<int>(a.select((v) => v * 3), (_, _) {});
+
+      expect(c.read(e), 112);
+      expect(diamondBuilds, 1);
+
+      base = 2;
+      c.invalidate(a);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      // Observer saw a's 1->2 transition ONCE, not 3 times
+      expect(observer.updates, ['1->2']);
+      // Diamond node e rebuilt only ONCE for a's change
+      expect(c.read(e), 114);
+      expect(diamondBuilds, 2);
+
+      sub1.close();
+      sub2.close();
+      sub3.close();
+      c.dispose();
+    });
+
+    test('reset() protects post-reset restart/dropLatest runs from pre-reset completion race and avoids double dependent rebuild', () async {
+      var tenant = 'A';
+      final base = Provider<String>((_) => tenant);
+      var derivedBuilds = 0;
+      final derived = Provider<String>((ref) {
+        derivedBuilds++;
+        return 'derived:${ref.watch(base)}';
+      });
+      final tok = base.mutation<String>(#op);
+      final gateA = Completer<String>();
+      final gateB = Completer<String>();
+
+      final c = ProviderContainer();
+      final subDerived = c.listen<String>(derived, (_, _) {});
+      expect(c.read(derived), 'derived:A');
+      expect(derivedBuilds, 1);
+
+      // Start Tenant A dropLatest run (runId = 1)
+      final runA = c.invoke(
+        base.mutate(
+          tok,
+          (_) => gateA.future,
+          concurrency: Concurrency.dropLatest,
+        ),
+      );
+
+      // Reset for Tenant B
+      tenant = 'B';
+      c.reset();
+      await Future<void>.delayed(Duration.zero);
+
+      // Watched dependent built exactly ONCE during reset (total = 2, no post-microtask double rebuild!)
+      expect(c.read(derived), 'derived:B');
+      expect(derivedBuilds, 2);
+
+      // Start Tenant B dropLatest run (also gets runId = 1 on fresh concurrency state)
+      final runB = c.invoke(
+        base.mutate(
+          tok,
+          (_) => gateB.future,
+          concurrency: Concurrency.dropLatest,
+        ),
+      );
+
+      // Complete stale Tenant A run -> must fail with CancelledMutation and NOT clear Tenant B's active lock!
+      gateA.complete('staleA');
+      await expectLater(runA, throwsA(isA<CancelledMutation>()));
+
+      // While Tenant B's runB is still active, a second dropLatest call in Tenant B MUST still be dropped!
+      await expectLater(
+        c.invoke(
+          base.mutate(
+            tok,
+            (_) async => 'shouldDrop',
+            concurrency: Concurrency.dropLatest,
+          ),
+        ),
+        throwsA(isA<DroppedMutation>()),
+      );
+
+      gateB.complete('freshB');
+      expect(await runB, 'freshB');
+
+      subDerived.close();
+      c.dispose();
+    });
+
+    test('ProviderKey Set/Map deep equality does not collide duplicate deep-equal List elements', () {
+      final setA = <List<int>>{[1], [1]};
+      final setB = <List<int>>{[1], [2]};
+      expect(setA.length, 2);
+      expect(setB.length, 2);
+
+      final p1 = _RecordPositionalProvider((setA,));
+      final p2 = _RecordPositionalProvider((setB,));
+      expect(p1.key, isNot(equals(p2.key)));
+
+      final mapA = <List<int>, String>{[1]: 'x', [1]: 'x'};
+      final mapB = <List<int>, String>{[1]: 'x', [2]: 'y'};
+      final pm1 = _RecordPositionalProvider((mapA,));
+      final pm2 = _RecordPositionalProvider((mapB,));
+      expect(pm1.key, isNot(equals(pm2.key)));
+    });
+  });
+
+  group('Review Round 2 regressions', () {
+    test('async mutation on unwatched autoDispose provider pins owner in flight, cleans up call-scoped listen, and auto-disposes afterward', () async {
+      var ownerDisposed = 0;
+      final owner = Provider<int>(
+        (ref) {
+          ref.onDispose(() => ownerDisposed++);
+          return 0;
+        },
+        autoDispose: true,
+        autoDisposeDelay: Duration.zero,
+      );
+      final bus = _MutableCounterProvider();
+      final tok = owner.mutation<int>(#asyncSave);
+      final gate = Completer<void>();
+      final callListenEvents = <int>[];
+      late Ref<int> capturedCallRef;
+
+      final c = ProviderContainer();
+      final fut = c.invoke(
+        owner.mutate(tok, (ref) async {
+          capturedCallRef = ref;
+          ref.listen<int>(bus, (_, next) => callListenEvents.add(next));
+          await gate.future;
+          ref.state = 99;
+          return ref.state;
+        }),
+      );
+
+      // Give autoDispose timers a chance to fire while mutation is suspended
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(ownerDisposed, 0);
+      expect(capturedCallRef.mounted, isTrue);
+
+      await c.invoke(bus.add(5));
+      await Future<void>.delayed(Duration.zero);
+      expect(callListenEvents, [5]);
+
+      gate.complete();
+      expect(await fut, 99);
+      expect(capturedCallRef.mounted, isFalse);
+
+      // Call-scoped listener must already be closed when mutation finishes
+      await c.invoke(bus.add(7));
+      await Future<void>.delayed(Duration.zero);
+      expect(callListenEvents, [5]);
+
+      // Unwatched autoDispose owner disposes after mutation releases pin
+      expect(ownerDisposed, 1);
+      c.dispose();
+    });
+
+    test('refreshValue supports covariant upcast AsyncProvider<num> and dynamic AsyncValue closure in overrideWith', () async {
+      var step = 1;
+      final sub = AsyncProvider<int>((_) async => step * 10);
+      final AsyncProvider<num> upcast = sub;
+      final c = ProviderContainer();
+
+      final typedUpdates = <AsyncValue<int>>[];
+      final subHandle = c.listen<AsyncValue<int>>(sub, (_, next) {
+        typedUpdates.add(next);
+      });
+
+      expect(await c.read(sub.future), 10);
+      step = 2;
+      final refreshed = await c.refreshValue(upcast);
+      expect(refreshed, 20);
+      await Future<void>.delayed(Duration.zero);
+      expect(typedUpdates.last, isA<AsyncData<int>>());
+      expect(typedUpdates.last.requireValue, 20);
+
+      subHandle.close();
+      c.dispose();
+
+      // Dynamic closure returning AsyncValue<int> via overrideWith
+      final c2 = ProviderContainer(
+        overrides: [sub.overrideWith((ref) => const AsyncData<int>(77))],
+      );
+      expect(await c2.read(sub.future), 77);
+      expect(c2.read(sub), const AsyncData<int>(77));
+      c2.dispose();
+    });
+
+    test('child container localizing provider inherits ancestor ProviderOverride and sync probe abort rolls back cache and zombie node', () {
+      const tenantScope = Scope<String>.required('tenant');
+      final base = Provider<String>((ref) => 'orig:${ref.scope(tenantScope)}');
+      final overriddenImpl = Provider<String>(
+        (ref) => 'override:${ref.scope(tenantScope)}',
+      );
+
+      final swallowing = Provider<String>((ref) {
+        ref.cacheSet<String>('probeDirty', 'leaked');
+        try {
+          return 'tenant:${ref.scope(tenantScope)}';
+        } catch (_) {
+          return 'swallowed';
+        }
+      });
+
+      final rootObserver = _RecordingObserver();
+      final root = ProviderContainer(
+        overrides: [
+          tenantScope.overrideWithValue('root'),
+          base.overrideWith(overriddenImpl),
+        ],
+        observers: [rootObserver],
+      );
+      final child = ProviderContainer(
+        parent: root,
+        overrides: [tenantScope.overrideWithValue('child')],
+      );
+
+      // Localized on child while inheriting root's ProviderOverride
+      expect(child.read(base), 'override:child');
+      expect(identical(child.read(base.notifier), overriddenImpl), isTrue);
+      expect(rootObserver.adds, isEmpty);
+
+      // Sync provider catching _LocalizeToChildSignal does not leave zombie node or cache dirt on root
+      expect(child.read(swallowing), 'tenant:child');
+      expect(rootObserver.adds, isEmpty);
+      final cacheInspector = Provider<String?>(
+        (ref) => ref.cache<String>('probeDirty'),
+      );
+      expect(root.read(cacheInspector), isNull);
+
+      child.dispose();
+      root.dispose();
+    });
+
+    test('container.reset() cancels pending .future without cross-tenant leak and cleanly resets conditional auth dependency graph', () async {
+      var tenant = 'TenantA';
+      var docCompleter = Completer<String>();
+      final asyncDoc = AsyncProvider<String>((_) => docCompleter.future);
+
+      final auth = Provider<String?>((_) => null);
+      final loginTok = auth.mutation<void>(#login);
+      var profileDisposed = 0;
+      final strictProfile = Provider<String>((ref) {
+        ref.onDispose(() => profileDisposed++);
+        final user = ref.watch(auth);
+        if (user == null) {
+          throw StateError('unauthenticated');
+        }
+        return 'profile:$user';
+      });
+      final dashboard = Provider<String>((ref) {
+        final user = ref.watch(auth);
+        if (user == null) return 'Guest';
+        return ref.watch(strictProfile);
+      });
+
+      final c = ProviderContainer();
+      final dashValues = <String>[];
+      final dashSub = c.listen<String>(
+        dashboard,
+        (_, next) => dashValues.add(next),
+        fireImmediately: true,
+      );
+      expect(dashValues, ['Guest']);
+
+      // Log in as Alice -> dashboard conditionally mounts strictProfile
+      await c.invoke(auth.mutate(loginTok, (ref) async => ref.state = 'Alice'));
+      await Future<void>.delayed(Duration.zero);
+      expect(c.read(dashboard), 'profile:Alice');
+
+      // Start reading pending .future before reset
+      final preResetDocCompleter = docCompleter;
+      final preResetFuture = c.read(asyncDoc.future);
+      Object? preResetError;
+      unawaited(
+        preResetFuture.then(
+          (_) {},
+          onError: (Object e, _) {
+            preResetError = e;
+          },
+        ),
+      );
+
+      // Prepare post-reset completer and reset container
+      tenant = 'TenantB';
+      docCompleter = Completer<String>();
+      c.reset();
+
+      // Conditional internal node strictProfile was evicted without throwing StateError
+      expect(profileDisposed, 1);
+      expect(c.read(dashboard), 'Guest');
+
+      // Completing pre-reset or post-reset completer never leaks TenantB data into preResetFuture
+      preResetDocCompleter.complete('secret:TenantA');
+      final postResetFuture = c.read(asyncDoc.future);
+      docCompleter.complete('doc:$tenant');
+
+      expect(await postResetFuture, 'doc:TenantB');
+      await Future<void>.delayed(Duration.zero);
+      expect(preResetError, isA<CancelledMutation>());
+
+      dashSub.close();
+      c.dispose();
+    });
+
+    test('refresh, invalidate, refreshValue, and .notifier schedule autoDispose when unwatched, and failed sync rebuild does not strand closed keepAlive', () async {
+      var syncDisposed = 0;
+      var syncVal = 0;
+      final syncAd = Provider<int>(
+        (ref) {
+          ref.onDispose(() => syncDisposed++);
+          return ++syncVal;
+        },
+        autoDispose: true,
+        autoDisposeDelay: Duration.zero,
+      );
+
+      var asyncDisposed = 0;
+      var asyncVal = 0;
+      final asyncAd = AsyncProvider<int>(
+        (ref) async {
+          final next = ++asyncVal;
+          ref.onDispose(() => asyncDisposed++);
+          await Future<void>.delayed(Duration.zero);
+          return next;
+        },
+        autoDispose: true,
+        autoDisposeDelay: Duration.zero,
+      );
+
+      final c = ProviderContainer();
+
+      expect(c.read(syncAd), 1);
+      expect(c.refresh(syncAd), 2);
+      // syncDisposed is 1 from refresh's rebuild, and becomes 2 when autoDispose fires
+      expect(syncDisposed, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(syncDisposed, 2);
+
+      expect(c.read(syncAd), 3);
+      c.invalidate(syncAd);
+      expect(syncDisposed, 3);
+      await Future<void>.delayed(Duration.zero);
+      expect(syncDisposed, 4);
+
+      expect(identical(c.read(syncAd.notifier), syncAd), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(syncDisposed, 5);
+
+      c.read(asyncAd); // Build #1 (1)
+      expect(await c.refreshValue(asyncAd), 2); // Build #2 (2), asyncDisposed=1
+      expect(asyncDisposed, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(asyncDisposed, 2); // auto-disposed after refreshValue settled!
+
+      c.read(asyncAd); // Build #3 (3)
+      c.invalidate(asyncAd); // Build #4 (4), asyncDisposed=3
+      expect(asyncDisposed, 3);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(asyncDisposed, 4); // auto-disposed after invalidate settled!
+
+      // Failed sync rebuild after Build #1 closed its KeepAliveLink via onDispose
+      var shouldFail = false;
+      var keepFailDisposed = 0;
+      final keepFail = Provider<int>(
+        (ref) {
+          if (shouldFail) {
+            throw StateError('rebuild failure');
+          }
+          final link = ref.keepAlive();
+          ref.onDispose(link.close);
+          ref.onDispose(() => keepFailDisposed++);
+          return 1;
+        },
+        autoDispose: true,
+        autoDisposeDelay: Duration.zero,
+      );
+
+      expect(c.read(keepFail), 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(keepFailDisposed, 0); // kept alive by Build #1 link
+
+      shouldFail = true;
+      expect(() => c.refresh(keepFail), throwsStateError);
+      expect(keepFailDisposed, 1); // Build #1 onDispose ran and closed link
+
+      // Node must not have a stranded _keeps == 1; auto-dispose now fires
+      await Future<void>.delayed(Duration.zero);
+      shouldFail = false;
+      expect(c.read(keepFail), 1); // Fresh Build #3 succeeds
+
+      c.dispose();
+    });
+
+    test('mid-flight c.read(mutationToken) preserves PendingMutationState across autoDispose tick', () async {
+      final p = Provider<int>((_) => 0);
+      final token = p.mutation<int>(#inFlightRead);
+      final gate = Completer<int>();
+      final c = ProviderContainer();
+
+      final fut = c.invoke(p.mutate(token, (_) => gate.future));
+      expect(c.read(token), isA<PendingMutationState<int>>());
+
+      // Let the unwatched MutationToken node auto-dispose while mutation is still running
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      // Pending state must still be preserved for subsequent reads
+      expect(c.read(token), isA<PendingMutationState<int>>());
+
+      gate.complete(123);
+      expect(await fut, 123);
+      c.dispose();
+    });
+
+    test('asymmetric diamond A -> B -> D -> C and A -> C rebuilds C once with zero intermediate glitch', () async {
+      final a = _MutableCounterProvider();
+      var enableBranch = false;
+      final b = Provider<int>((ref) => ref.watch(a) * 10);
+      final d = Provider<int>((ref) => ref.watch(b) + 1);
+      var cBuilds = 0;
+      final cProv = Provider<(int, int)>((ref) {
+        cBuilds++;
+        final aVal = ref.watch(a);
+        if (!enableBranch) {
+          return (aVal, -1);
+        }
+        final dVal = ref.watch(d);
+        return (aVal, dVal);
+      });
+
+      final container = ProviderContainer();
+      final seen = <(int, int)>[];
+      // Subscribe C first while enableBranch == false so C precedes B in _dependents[A]
+      final sub = container.listen<(int, int)>(
+        cProv,
+        (_, next) => seen.add(next),
+      );
+      expect(container.read(cProv), (0, -1));
+
+      enableBranch = true;
+      container.invalidate(cProv);
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(cProv), (0, 1));
+      seen.clear();
+      cBuilds = 0;
+
+      // Mutate A: 0 -> 2. Expected: B=20, D=21, C=(2, 21) in 1 single build of C!
+      await container.invoke(a.add(2));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(cBuilds, 1);
+      expect(seen, [(2, 21)]);
+
+      sub.close();
+      container.dispose();
+    });
+
+    test('chained ProviderSelect avoids baseline drift, sync AsyncProvider didAddProvider reports final initial state, and sub.read() throws after container dispose', () async {
+      final counter = _MutableCounterProvider();
+      final observer = _RecordingObserver();
+      final c = ProviderContainer(observers: [observer]);
+
+      final chained = counter
+          .select((v) => v, equals: (prev, next) => (prev - next).abs() < 3)
+          .select((v) => v * 10);
+
+      final values = <int>[];
+      final selSub = c.listen<int>(chained, (_, next) => values.add(next));
+
+      // Step +2 (0 -> 2): within threshold (< 3), suppressed
+      await c.invoke(counter.add(2));
+      await Future<void>.delayed(Duration.zero);
+      expect(values, isEmpty);
+
+      // Step +2 again (2 -> 4): total delta from baseline 0 is 4 >= 3, MUST fire 40!
+      await c.invoke(counter.add(2));
+      await Future<void>.delayed(Duration.zero);
+      expect(values, [40]);
+
+      // Sync AsyncProvider reports AsyncData / AsyncError in didAddProvider
+      observer.adds.clear();
+      final syncDataAsync = AsyncProvider<int>((_) => 55);
+      final syncErrAsync = AsyncProvider<int>(
+        (_) => throw StateError('syncBoom'),
+      );
+      expect(c.read(syncDataAsync), const AsyncData<int>(55));
+      expect(c.read(syncErrAsync), isA<AsyncError<int>>());
+      expect(observer.adds.length, 2);
+      expect(observer.adds[0], const AsyncData<int>(55));
+      expect(observer.adds[1], isA<AsyncError<int>>());
+
+      final plainSub = c.listen<int>(counter, (_, _) {});
+      c.dispose();
+
+      // Reading an unclosed subscription after container disposal throws StateError
+      expect(() => plainSub.read(), throwsStateError);
+      expect(() => selSub.read(), throwsStateError);
+    });
+
+    test('AsyncProvider post-await ref.watch pins autoDispose dependency across subsequent await', () async {
+      var depDisposed = 0;
+      final dep = Provider<int>(
+        (ref) {
+          ref.onDispose(() => depDisposed++);
+          return 7;
+        },
+        autoDispose: true,
+        autoDisposeDelay: Duration.zero,
+      );
+
+      final gate1 = Completer<void>();
+      final gate2 = Completer<void>();
+      final asyncP = AsyncProvider<int>(
+        (ref) async {
+          await gate1.future;
+          final v = ref.watch(dep);
+          await gate2.future;
+          return v * 3;
+        },
+        autoDispose: true,
+        autoDisposeDelay: Duration.zero,
+      );
+
+      final c = ProviderContainer();
+      final sub = c.listen<AsyncValue<int>>(asyncP, (_, _) {});
+
+      gate1.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      // dep must remain pinned while asyncP awaits gate2
+      expect(depDisposed, 0);
+
+      gate2.complete();
+      expect(await c.read(asyncP.future), 21);
+      expect(depDisposed, 0);
+
+      sub.close();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(depDisposed, 1);
+
+      c.dispose();
+    });
+  });
+}
+
+final class _MutableCounterProvider extends Provider<int> {
+  _MutableCounterProvider() : super((_) => 0);
+
+  late final addTok = mutation<int>(#add);
+  Call<int, int> add(int delta) => mutate(addTok, (ref) async {
+    final next = ref.watch(this) + delta;
+    ref.state = next;
+    return next;
+  });
 }
 
 final class _CounterProvider extends Provider<int> {
@@ -3543,4 +4867,23 @@ final class _FailRecord {
   final ProviderBase<dynamic> provider;
   final Object error;
   final StackTrace stackTrace;
+}
+
+final class _CollidingArg {
+  const _CollidingArg(this.id);
+  final String id;
+
+  @override
+  bool operator ==(Object other) => other is _CollidingArg && other.id == id;
+
+  @override
+  int get hashCode => 42; // Deliberate constant hash collision
+}
+
+final class _CollidingFamilyProvider extends Provider<String> {
+  _CollidingFamilyProvider(this.arg) : super.args((arg,));
+  final _CollidingArg arg;
+
+  @override
+  String build(Ref<String> ref) => 'val:${arg.id}';
 }

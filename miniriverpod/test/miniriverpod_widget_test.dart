@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:miniriverpod/miniriverpod.dart';
@@ -60,7 +60,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(home: host.build(provider, () => builds++)),
+          child: _TestApp(home: host.build(provider, () => builds++)),
         ),
       );
       expect(find.text('loading:null'), findsOneWidget);
@@ -83,7 +83,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(home: host.build(provider, () => builds++)),
+          child: _TestApp(home: host.build(provider, () => builds++)),
         ),
       );
       expect(find.text('loading:null'), findsOneWidget);
@@ -113,7 +113,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           container: container,
-          child: MaterialApp(home: host.build(provider, () => builds++)),
+          child: _TestApp(home: host.build(provider, () => builds++)),
         ),
       );
       expect(find.text('data:1:idle'), findsOneWidget);
@@ -155,7 +155,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) =>
                 Text('v=${ref.watch(p)}', textDirection: TextDirection.ltr),
@@ -170,7 +170,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container, // 同じコンテナを維持
-        child: const MaterialApp(home: SizedBox()),
+        child: const _TestApp(home: SizedBox()),
       ),
     );
     // autoDisposeDelay 経過 → 破棄
@@ -181,7 +181,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) =>
                 Text('v=${ref.watch(p)}', textDirection: TextDirection.ltr),
@@ -214,7 +214,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               expect(identical(ref.container, container), isTrue);
@@ -253,7 +253,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) => Text(
               'v=${ref.watch(p)}',
@@ -285,7 +285,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               return Text(
@@ -315,7 +315,7 @@ void main() {
       ProviderScope(
         overrides: [p.overrideWithValue(42)],
         observers: [observer],
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) => Text(
               'v=${ref.watch(p)}',
@@ -345,7 +345,7 @@ void main() {
       ProviderScope(
         overrides: [p.overrideWithValue(1)],
         observers: [observer1],
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -356,7 +356,7 @@ void main() {
       ProviderScope(
         overrides: [p.overrideWithValue(2)],
         observers: [observer2],
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     await tester.pump();
@@ -446,7 +446,7 @@ void main() {
     container.dispose();
   });
 
-  testWidgets('WidgetRef listen/listenManual persist after unmount', (
+  testWidgets('WidgetRef listen auto-cancels on unmount while listenManual persists', (
     tester,
   ) async {
     var value = 0;
@@ -458,7 +458,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenPersistent(
             provider: p,
             onListen: (prev, next) => eventsListen.add('$prev->$next'),
@@ -482,7 +482,8 @@ void main() {
     container.invalidate(p);
     await tester.pump();
 
-    expect(eventsListen, ['0->1', '1->2']);
+    // `ref.listen` auto-cancels on unmount; `ref.listenManual` persists until closed.
+    expect(eventsListen, ['0->1']);
     expect(eventsManual, ['0->1', '1->2']);
 
     container.dispose();
@@ -496,7 +497,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: const MaterialApp(home: _ScopeDepsWidget()),
+        child: const _TestApp(home: _ScopeDepsWidget()),
       ),
     );
 
@@ -517,7 +518,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenOnce(
             provider: p,
             onListen: (prev, next) {
@@ -550,7 +551,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               if (!listened.value) {
@@ -599,7 +600,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               final future = ref.watch(p.future);
@@ -665,7 +666,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               final state = ref.watch(p);
@@ -707,7 +708,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
 
@@ -758,7 +759,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -767,7 +768,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     await tester.pump();
@@ -811,7 +812,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -820,7 +821,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     await tester.pump();
@@ -859,7 +860,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -869,7 +870,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     await tester.pump();
@@ -913,7 +914,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -921,7 +922,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     await tester.pump();
@@ -946,7 +947,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _DidChangeDepsValueWidget(provider: p)),
+        child: _TestApp(home: _DidChangeDepsValueWidget(provider: p)),
       ),
     );
     expect(find.text('deps=1 current=1'), findsOneWidget);
@@ -954,7 +955,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _DidChangeDepsValueWidget(provider: p)),
+        child: _TestApp(home: _DidChangeDepsValueWidget(provider: p)),
       ),
     );
     await tester.pump();
@@ -996,7 +997,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) =>
                 Text('v=${ref.watch(p)}', textDirection: TextDirection.ltr),
@@ -1009,7 +1010,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) =>
                 Text('v=${ref.watch(p)}', textDirection: TextDirection.ltr),
@@ -1059,7 +1060,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueTextStateful(p)),
+        child: _TestApp(home: _ValueTextStateful(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -1067,7 +1068,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueTextStateful(p)),
+        child: _TestApp(home: _ValueTextStateful(p)),
       ),
     );
     await tester.pump();
@@ -1111,7 +1112,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -1119,7 +1120,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueText(p)),
+        child: _TestApp(home: _ValueText(p)),
       ),
     );
     await tester.pump();
@@ -1168,7 +1169,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(home: _ValueTextStateful(p)),
+        child: _TestApp(home: _ValueTextStateful(p)),
       ),
     );
     expect(find.text('v=1'), findsOneWidget);
@@ -1176,7 +1177,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(home: _ValueTextStateful(p)),
+        child: _TestApp(home: _ValueTextStateful(p)),
       ),
     );
     await tester.pump();
@@ -1206,7 +1207,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               buildCount++;
@@ -1245,7 +1246,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenInConsumerWidget(
             provider: p,
             listened: listened,
@@ -1272,7 +1273,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenManualInConsumerWidget(
             provider: p,
             listened: listened,
@@ -1296,7 +1297,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenInConsumerStateful(
             provider: p,
             listened: listened,
@@ -1323,7 +1324,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenManualInConsumerStateful(
             provider: p,
             onListen: (prev, next) => manualEvents.add('$prev->$next'),
@@ -1361,7 +1362,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ConditionalConsumerWidget(useA: true, a: a, b: b),
         ),
       ),
@@ -1371,7 +1372,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ConditionalConsumerWidget(useA: false, a: a, b: b),
         ),
       ),
@@ -1385,7 +1386,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ConditionalConsumerWidget(useA: true, a: a, b: b),
         ),
       ),
@@ -1426,7 +1427,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ConditionalConsumerStateful(useA: true, a: a, b: b),
         ),
       ),
@@ -1436,7 +1437,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ConditionalConsumerStateful(useA: false, a: a, b: b),
         ),
       ),
@@ -1450,7 +1451,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ConditionalConsumerStateful(useA: true, a: a, b: b),
         ),
       ),
@@ -1472,7 +1473,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(home: _DidChangeReadWidget(provider: p)),
+        child: _TestApp(home: _DidChangeReadWidget(provider: p)),
       ),
     );
 
@@ -1507,7 +1508,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ToggleWatchStateful(
             key: key,
             a: a,
@@ -1634,7 +1635,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenPersistent(
             provider: p,
             onListen: (prev, next) => eventsListen.add('$prev->$next'),
@@ -1654,7 +1655,7 @@ void main() {
     container.dispose();
   });
 
-  testWidgets('Consumer listenManual persists after unmount and matches listen', (
+  testWidgets('Consumer listenManual persists after unmount while listen auto-cancels', (
     tester,
   ) async {
     var value = 0;
@@ -1667,7 +1668,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               if (!listened.value) {
@@ -1700,7 +1701,7 @@ void main() {
     value = 2;
     container.invalidate(p);
     await tester.pump();
-    expect(eventsListen, ['0->1', '1->2']);
+    expect(eventsListen, ['0->1']);
     expect(eventsManual, ['0->1', '1->2']);
 
     container.dispose();
@@ -1718,7 +1719,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ManualListenConsumerWidget(
             provider: p,
             listened: listened,
@@ -1755,7 +1756,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ManualListenConsumerStateful(
             provider: p,
             onListen: (prev, next) => events.add('$prev->$next'),
@@ -1794,7 +1795,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ManualListenConsumerWidget(
             provider: p,
             listened: listened,
@@ -1812,7 +1813,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ManualListenConsumerWidget(
             provider: p,
             listened: listened,
@@ -1852,7 +1853,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c1,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ManualListenConsumerStateful(
             provider: p,
             onListen: (prev, next) => events.add('$prev->$next'),
@@ -1869,7 +1870,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: c2,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ManualListenConsumerStateful(
             provider: p,
             onListen: (prev, next) => events.add('$prev->$next'),
@@ -1998,7 +1999,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _ListenManualTwice(
             provider: p,
             onListen: (prev, next) => events.add('$prev->$next'),
@@ -2037,7 +2038,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _CountingConsumerWidget(
             provider: p,
             onBuild: () => builds++,
@@ -2074,7 +2075,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: Consumer(
             builder: (context, ref) {
               builds++;
@@ -2116,7 +2117,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _CountingConsumerWidget(
             provider: p,
             onBuild: () => builds++,
@@ -2153,7 +2154,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         container: container,
-        child: MaterialApp(
+        child: _TestApp(
           home: _CountingConsumerStatefulWidget(
             provider: p,
             onBuild: () => builds++,
@@ -2186,7 +2187,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _InvokeHost(
             key: key,
             provider: provider,
@@ -2211,7 +2212,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: _TestApp(
           home: _InvokeHost(
             key: key,
             provider: provider,
@@ -2244,6 +2245,476 @@ void main() {
 
     expect(find.text('v=2'), findsOneWidget);
   });
+
+  testWidgets('Provider.select in 300-cell form rebuilds only the 1 changed cell widget', (
+    tester,
+  ) async {
+    final cellsProvider = Provider<Map<int, String>>(
+      (_) => {for (var i = 0; i < 300; i++) i: 'v$i'},
+    );
+    final editTok = cellsProvider.mutation<void>(#editCell);
+    final cellBuilds = List<int>.filled(300, 0);
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Column(
+            children: [
+              for (var i = 0; i < 300; i++)
+                Consumer(
+                  key: ValueKey<int>(i),
+                  builder: (context, ref) {
+                    cellBuilds[i]++;
+                    final val = ref.watch(
+                      cellsProvider.select((map) => map[i]),
+                    );
+                    return SizedBox(width: 1, height: 1, child: Text('$val'));
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // Every cell built once initially
+    expect(cellBuilds.every((c) => c == 1), isTrue);
+
+    // Edit cell #42 only
+    await container.invoke(
+      cellsProvider.mutate(editTok, (ref) async {
+        ref.state = {...ref.state, 42: 'updated-42'};
+      }),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(cellBuilds[42], 2);
+    for (var i = 0; i < 300; i++) {
+      if (i != 42) {
+        expect(cellBuilds[i], 1);
+      }
+    }
+    expect(find.text('updated-42'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
+  });
+
+  testWidgets(
+    'Unconditional ref.listen inside build() does not duplicate across rebuilds, hot-swaps closures, and cleans up conditionally & on unmount',
+    (tester) async {
+      final counter = Provider<int>((_) => 0);
+      final tok = counter.mutation<void>(#inc);
+      final labelNotifier = ValueNotifier<String>('A');
+      final listenEnabled = ValueNotifier<bool>(true);
+      final recorded = <String>[];
+      var builds = 0;
+      final container = ProviderContainer();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          container: container,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: ValueListenableBuilder<String>(
+              valueListenable: labelNotifier,
+              builder: (context, prefix, _) {
+                return ValueListenableBuilder<bool>(
+                  valueListenable: listenEnabled,
+                  builder: (context, enabled, _) {
+                    return Consumer(
+                      builder: (context, ref) {
+                        builds++;
+                        if (enabled) {
+                          // Unconditional inside `if (enabled)` — NO `if (!listened)` guard!
+                          ref.listen<int>(
+                            counter,
+                            (prev, next) =>
+                                recorded.add('$prefix:$prev->$next'),
+                            fireImmediately: true,
+                          );
+                        }
+                        final current = ref.watch(counter);
+                        return Text('c=$current');
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      // fireImmediately fired once on initial build
+      expect(builds, 1);
+      expect(recorded, ['A:null->0']);
+
+      // Rebuild widget by changing external prop `prefix` to 'B' -> no duplicate fireImmediately!
+      labelNotifier.value = 'B';
+      await tester.pump();
+      expect(builds, 2);
+      expect(recorded, ['A:null->0']);
+
+      // Mutate counter -> fires ONCE with the hot-swapped 'B' closure!
+      await container.invoke(counter.mutate(tok, (ref) async => ref.state = 1));
+      await tester.pump();
+      await tester.pump();
+      expect(recorded, ['A:null->0', 'B:0->1']);
+
+      // Mutate counter again after rebuild -> still fires ONCE!
+      await container.invoke(counter.mutate(tok, (ref) async => ref.state = 2));
+      await tester.pump();
+      await tester.pump();
+      expect(recorded, ['A:null->0', 'B:0->1', 'B:1->2']);
+
+      // Disable conditional listener in build() -> listener unsubscribes automatically!
+      listenEnabled.value = false;
+      await tester.pump();
+      await container.invoke(counter.mutate(tok, (ref) async => ref.state = 3));
+      await tester.pump();
+      await tester.pump();
+      expect(recorded, ['A:null->0', 'B:0->1', 'B:1->2']);
+      expect(find.text('c=3'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      container.dispose();
+    },
+  );
+
+  testWidgets('Nested ProviderScope inherits parent container scopes/providers and localizes overrides', (
+    tester,
+  ) async {
+    const appLocaleScope = Scope<String>.required('locale');
+    final globalTitle = Provider<String>(
+      (ref) => 'Locale=${ref.scope(appLocaleScope)}',
+    );
+    final itemIndex = Provider<int>((_) => throw UnimplementedError());
+    final itemBadge = Provider<String>(
+      (ref) => '${ref.watch(globalTitle)}#${ref.watch(itemIndex)}',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appLocaleScope.overrideWithValue('en')],
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Column(
+            children: [
+              ProviderScope(
+                overrides: [itemIndex.overrideWithValue(1)],
+                child: Consumer(
+                  builder: (context, ref) => Text(ref.watch(itemBadge)),
+                ),
+              ),
+              ProviderScope(
+                overrides: [
+                  appLocaleScope.overrideWithValue('ar'),
+                  itemIndex.overrideWithValue(2),
+                ],
+                child: Consumer(
+                  builder: (context, ref) => Text(ref.watch(itemBadge)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Locale=en#1'), findsOneWidget);
+    expect(find.text('Locale=ar#2'), findsOneWidget);
+  });
+
+  testWidgets('ConsumerState can safely use ref.read and ref.listen inside initState()', (
+    tester,
+  ) async {
+    final counter = Provider<int>((_) => 10);
+    final tok = counter.mutation<void>(#inc);
+    final events = <String>[];
+    int? initialRead;
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _TestApp(
+          home: _InitStateRefWidget(
+            provider: counter,
+            onInitRead: (v) => initialRead = v,
+            onListen: (prev, next) => events.add('$prev->$next'),
+          ),
+        ),
+      ),
+    );
+
+    expect(initialRead, 10);
+    expect(find.text('init=10 cur=10'), findsOneWidget);
+
+    await container.invoke(counter.mutate(tok, (ref) async => ref.state = 25));
+    await tester.pump();
+    await tester.pump();
+
+    expect(events, ['10->25']);
+    expect(find.text('init=10 cur=25'), findsOneWidget);
+
+    // Unmount auto-cancels lifecycle ref.listen registered in initState
+    await tester.pumpWidget(const SizedBox());
+    await container.invoke(counter.mutate(tok, (ref) async => ref.state = 30));
+    await tester.pump();
+    expect(events, ['10->25']);
+
+    container.dispose();
+  });
+
+  testWidgets('WidgetRef.watch(provider.select(...)) evaluates selector once per build and build() ref.listen supports multiple typed selects', (
+    tester,
+  ) async {
+    final user = Provider<({String name, int age})>(
+      (_) => (name: 'Alice', age: 30),
+    );
+    final tok = user.mutation<void>(#update);
+    var selectorEvaluations = 0;
+    var widgetBuilds = 0;
+    final seenNames = <String>[];
+    final seenAges = <int>[];
+    final container = ProviderContainer();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _TestApp(
+          home: Consumer(
+            builder: (context, ref) {
+              widgetBuilds++;
+              ref.listen<String>(
+                user.select((u) => u.name),
+                (_, next) => seenNames.add(next),
+              );
+              ref.listen<int>(
+                user.select((u) => u.age),
+                (_, next) => seenAges.add(next),
+              );
+              final watchedName = ref.watch(
+                user.select((u) {
+                  selectorEvaluations++;
+                  return u.name;
+                }),
+              );
+              return Text('name=$watchedName');
+            },
+          ),
+        ),
+      ),
+    );
+
+    // Evaluated once on initial build (not twice)
+    expect(widgetBuilds, 1);
+    expect(selectorEvaluations, 1);
+    expect(find.text('name=Alice'), findsOneWidget);
+
+    // Update age only -> age listener fires, name watch evaluates new event once and skips widget rebuild
+    await container.invoke(
+      user.mutate(tok, (ref) async => ref.state = (name: 'Alice', age: 31)),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(seenAges, [31]);
+    expect(seenNames, isEmpty);
+    expect(widgetBuilds, 1);
+    expect(selectorEvaluations, 2);
+
+    // Update name -> name listener fires and widget rebuilds once
+    await container.invoke(
+      user.mutate(tok, (ref) async => ref.state = (name: 'Bob', age: 31)),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(seenNames, ['Bob']);
+    expect(seenAges, [31]);
+    expect(widgetBuilds, 2);
+    expect(find.text('name=Bob'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
+  });
+
+  testWidgets('ConsumerStatefulWidget builds once on parent update and preserves didChangeDependencies ref.listen across setState', (tester) async {
+    final container = ProviderContainer();
+    final counter = Provider<int>((_) => 0);
+    final tok = counter.mutation<void>(#inc);
+    final listened = <int>[];
+    var childBuilds = 0;
+    late void Function(String) updateLabel;
+    late _Round2StatefulChildState childState;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _TestApp(
+          home: StatefulBuilder(
+            builder: (context, setParentState) {
+              return _ParentLabelHost(
+                onReady: (setter) => updateLabel = setter,
+                builder: (label) => _Round2StatefulChild(
+                  label: label,
+                  counter: counter,
+                  onBuild: () => childBuilds++,
+                  onListen: (_, next) => listened.add(next),
+                  onStateReady: (s) => childState = s,
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(childBuilds, 1);
+    expect(find.text('v1:0'), findsOneWidget);
+
+    // Parent update triggers a single child rebuild (not double build)
+    updateLabel('v2');
+    await tester.pump();
+    await tester.pump();
+    expect(childBuilds, 2);
+    expect(find.text('v2:0'), findsOneWidget);
+
+    // Local setState rebuilds child without wiping didChangeDependencies ref.listen
+    childState.bumpLocal();
+    await tester.pump();
+    expect(childBuilds, 3);
+    expect(find.text('v2:1'), findsOneWidget);
+
+    await container.invoke(
+      counter.mutate(tok, (ref) async => ref.state = ref.watch(counter) + 10),
+    );
+    await tester.pump();
+    expect(listened, [10]);
+
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
+  });
+
+  testWidgets('build() ref.listen(provider.select(...)) delivers interleaved sync mutations across rebuild without duplicate or dropped events, and unmounted WidgetRef throws StateError', (tester) async {
+    var backing = 0;
+    final counter = Provider<int>((_) => backing);
+    final container = ProviderContainer();
+    final events = <(int?, int)>[];
+    late void Function() rebuildParent;
+    late WidgetRef capturedRef;
+    var multiplier = 10;
+
+    var triggerMidFrameMutations = false;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _TestApp(
+          home: StatefulBuilder(
+            builder: (context, setParentState) {
+              rebuildParent = () => setParentState(() {});
+              if (triggerMidFrameMutations) {
+                // Queue microtask #1 synchronously mid-frame right before Consumer builds!
+                backing = 2;
+                container.refresh(counter);
+              }
+              return Column(
+                children: [
+                  Consumer(
+                    builder: (context, ref) {
+                      capturedRef = ref;
+                      final mult = multiplier;
+                      ref.listen<int>(
+                        counter.select((v) => v * mult),
+                        (prev, next) => events.add((prev, next)),
+                      );
+                      return Text('m=$mult');
+                    },
+                  ),
+                  Builder(
+                    builder: (context) {
+                      if (triggerMidFrameMutations) {
+                        triggerMidFrameMutations = false;
+                        // Queue microtask #2 synchronously after Consumer rebound its selector!
+                        backing = 3;
+                        container.refresh(counter);
+                      }
+                      return const SizedBox();
+                    },
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    // Normal state update #1 (0 -> 1)
+    backing = 1;
+    container.refresh(counter);
+    await tester.pump();
+    expect(events, [(0, 10)]);
+
+    // Mid-frame: queue event (1 -> 2), rebind selector to *100 in Consumer.build(), then queue event (2 -> 3)
+    events.clear();
+    multiplier = 100;
+    triggerMidFrameMutations = true;
+    rebuildParent();
+    await tester.pump();
+
+    // Event #1 projected with updated selector (100 -> 200), Event #2 (200 -> 300), zero duplicates or drops!
+    expect(events, [(100, 200), (200, 300)]);
+
+    // Unmount widget and verify stale WidgetRef throws StateError
+    await tester.pumpWidget(const SizedBox());
+    expect(() => capturedRef.watch(counter), throwsStateError);
+    expect(
+      () => capturedRef.listen<int>(counter, (_, _) {}),
+      throwsStateError,
+    );
+
+    container.dispose();
+  });
+}
+
+class _InitStateRefWidget extends ConsumerStatefulWidget {
+  const _InitStateRefWidget({
+    required this.provider,
+    required this.onInitRead,
+    required this.onListen,
+  });
+
+  final Provider<int> provider;
+  final void Function(int value) onInitRead;
+  final void Function(int? previous, int next) onListen;
+
+  @override
+  ConsumerState<_InitStateRefWidget> createState() =>
+      _InitStateRefWidgetState();
+}
+
+class _InitStateRefWidgetState extends ConsumerState<_InitStateRefWidget> {
+  late int _initial;
+
+  @override
+  void initState() {
+    super.initState();
+    _initial = ref.read(widget.provider);
+    widget.onInitRead(_initial);
+    ref.listen<int>(widget.provider, widget.onListen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cur = ref.watch(widget.provider);
+    return Text('init=$_initial cur=$cur');
+  }
 }
 
 final class _AsyncHostCase {
@@ -2776,7 +3247,7 @@ class _ContainerSwapHostState extends State<_ContainerSwapHost> {
   Widget build(BuildContext context) {
     return ProviderScope(
       container: _useFirst ? widget.first : widget.second,
-      child: MaterialApp(home: _ValueText(widget.provider)),
+      child: _TestApp(home: _ValueText(widget.provider)),
     );
   }
 }
@@ -2808,7 +3279,7 @@ class _ContainerSameHostState extends State<_ContainerSameHost> {
   Widget build(BuildContext context) {
     return ProviderScope(
       container: widget.container,
-      child: MaterialApp(
+      child: _TestApp(
         home: _useAlt ? _ValueText(widget.provider) : _ValueText(widget.provider),
       ),
     );
@@ -3025,5 +3496,98 @@ class _WidgetUpdateObserver extends ProviderObserver {
     Object? newValue,
   ) {
     updates.add('$previousValue->$newValue');
+  }
+}
+
+class _ParentLabelHost extends StatefulWidget {
+  const _ParentLabelHost({
+    required this.onReady,
+    required this.builder,
+  });
+
+  final void Function(void Function(String) setter) onReady;
+  final Widget Function(String label) builder;
+
+  @override
+  State<_ParentLabelHost> createState() => _ParentLabelHostState();
+}
+
+class _ParentLabelHostState extends State<_ParentLabelHost> {
+  String _label = 'v1';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onReady((next) {
+      setState(() {
+        _label = next;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_label);
+}
+
+class _Round2StatefulChild extends ConsumerStatefulWidget {
+  const _Round2StatefulChild({
+    required this.label,
+    required this.counter,
+    required this.onBuild,
+    required this.onListen,
+    required this.onStateReady,
+  });
+
+  final String label;
+  final Provider<int> counter;
+  final VoidCallback onBuild;
+  final void Function(int? previous, int next) onListen;
+  final void Function(_Round2StatefulChildState state) onStateReady;
+
+  @override
+  ConsumerState<_Round2StatefulChild> createState() =>
+      _Round2StatefulChildState();
+}
+
+class _Round2StatefulChildState extends ConsumerState<_Round2StatefulChild> {
+  int _local = 0;
+  ProviderSubscription<int>? _depsSub;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onStateReady(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _depsSub?.close();
+    _depsSub = ref.listen<int>(widget.counter, widget.onListen);
+  }
+
+  void bumpLocal() {
+    setState(() {
+      _local++;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    widget.onBuild();
+    return Text('${widget.label}:$_local');
+  }
+}
+
+class _TestApp extends StatelessWidget {
+  const _TestApp({required this.home});
+  final Widget home;
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: home,
+    );
   }
 }
