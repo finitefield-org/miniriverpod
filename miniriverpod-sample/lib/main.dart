@@ -199,13 +199,12 @@ class _HomePageState extends State<HomePage> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          child: Consumer(builder: (context, ref) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _Section(
-                  title: '1) AsyncProvider (currentUser) + refresh/invalidate',
-                  child: Builder(builder: (_) {
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Section(
+                title: '1) AsyncProvider (currentUser) + refresh/invalidate',
+                child: Consumer(builder: (context, ref) {
                     final av = ref.watch(currentUser); // AsyncValue<User>
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -245,7 +244,7 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 16),
                 _Section(
                   title: '2) Stream + autoDispose (liveUser)',
-                  child: Builder(builder: (_) {
+                  child: Consumer(builder: (context, ref) {
                     final av = ref.watch(liveUser); // AsyncValue<User> (stream emit, autoDispose)
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,7 +290,7 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 16),
                 _Section(
                   title: '3) Subclass + Mutation (UserProvider.rename)',
-                  child: Builder(builder: (_) {
+                  child: Consumer(builder: (context, ref) {
                     final av = ref.watch(userProvider); // AsyncValue<User?>
                     final m  = ref.watch(userProvider.renameMut); // MutationState<void>
                     return Column(
@@ -344,7 +343,7 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 16),
                 _Section(
                   title: '4) Scope fallback (ProductProvider)',
-                  child: Builder(builder: (_) {
+                  child: Consumer(builder: (context, ref) {
                     final provider = ref.scope(ProductProvider.fallback);
                     final listAv   = ref.watch(provider);
                     final addState = ref.watch(provider.addAllToCartMut);
@@ -399,8 +398,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ],
-            );
-          }),
+            ),
         ),
       ),
     );

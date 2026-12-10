@@ -2681,6 +2681,662 @@ void main() {
 
     container.dispose();
   });
+
+  testWidgets('WidgetRef.watch throws StateError outside build() and mid-build throw still unsubscribes dropped autoDispose watch', (tester) async {
+    var aDisposed = 0;
+    final provA = Provider<int>(
+      (ref) {
+        ref.onDispose(() => aDisposed++);
+        return 1;
+      },
+      autoDispose: true,
+      autoDisposeDelay: Duration.zero,
+    );
+    final failingProvB = Provider<int>((_) => throw StateError('boom in B'));
+
+    final container = ProviderContainer();
+    late WidgetRef mountedRef;
+    var switchToFailingB = false;
+    late void Function() triggerRebuild;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        container: container,
+        child: _TestApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              triggerRebuild = () => setState(() {});
+              return Consumer(
+                builder: (context, ref) {
+                  mountedRef = ref;
+                  final v = switchToFailingB
+                      ? ref.watch(failingProvB)
+                      : ref.watch(provA);
+                  return Text('v=$v');
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('v=1'), findsOneWidget);
+
+    // Calling WidgetRef.watch outside build() throws StateError without leaking watches
+    expect(() => mountedRef.watch(provA), throwsStateError);
+    expect(
+      () => mountedRef.watch(provA.select((v) => v)),
+      throwsStateError,
+    );
+
+    // Switch from provA to failingProvB -> build throws, endBuild() must still release provA!
+    switchToFailingB = true;
+    triggerRebuild();
+    await tester.pump();
+    expect(tester.takeException(), isA<StateError>());
+    await tester.pump(Duration.zero);
+    expect(aDisposed, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
+  });
+
+  group('Review Round 5 regressions', () {
+    testWidgets(
+      'ConsumerState.ref is safe inside deactivate() and updates scope after GlobalKey reparenting',
+      (tester) async {
+        final labelP = Provider<String>((_) => 'default');
+        final deactivatedReads = <String>[];
+        final key = GlobalKey<_DeactivateAwareConsumerState>();
+
+        Widget buildDualScopes({required bool inFirstScope}) {
+          final child = _DeactivateAwareConsumer(
+            key: key,
+            provider: labelP,
+            onDeactivateRead: deactivatedReads.add,
+          );
+          return Directionality(
+            textDirection: TextDirection.ltr,
+            child: Column(
+              children: [
+                ProviderScope(
+                  overrides: [labelP.overrideWithValue('scope-A')],
+                  child: inFirstScope ? child : const SizedBox(),
+                ),
+                ProviderScope(
+                  overrides: [labelP.overrideWithValue('scope-B')],
+                  child: inFirstScope ? const SizedBox() : child,
+                ),
+              ],
+            ),
+          );
+        }
+
+        await tester.pumpWidget(buildDualScopes(inFirstScope: true));
+        expect(find.text('label=scope-A'), findsOneWidget);
+        expect(key.currentState!.readCurrent(), 'scope-A');
+
+        // Reparent via GlobalKey from scope-A to scope-B
+        await tester.pumpWidget(buildDualScopes(inFirstScope: false));
+        expect(deactivatedReads, ['scope-A']);
+        expect(find.text('label=scope-B'), findsOneWidget);
+        expect(key.currentState!.readCurrent(), 'scope-B');
+
+        // Unmount completely: deactivate() reads scope-B without FlutterError
+        await tester.pumpWidget(const SizedBox());
+        expect(deactivatedReads, ['scope-A', 'scope-B']);
+      },
+    );
+
+    testWidgets(
+      'WidgetRef.watch and WidgetRef.listen handle covariant .select subtype switches and preserve suppressed select baseline across rebuilds',
+      (tester) async {
+        var raw = 0;
+        final source = Provider<int>((_) => raw);
+        final container = ProviderContainer();
+
+        var useDouble = false;
+        late void Function() rebuildHost;
+        final numListenEvents = <(num?, num)>[];
+        final tolListenEvents = <(int?, int)>[];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            container: container,
+            child: _TestApp(
+              home: StatefulBuilder(
+                builder: (context, setState) {
+                  rebuildHost = () => setState(() {});
+                  return Consumer(
+                    builder: (context, ref) {
+                      final ProviderListenable<num> target = useDouble
+                          ? source.select<double>((v) => v + 0.5)
+                          : source.select<int>((v) => v);
+                      ref.listen<num>(
+                        target,
+                        (prev, next) => numListenEvents.add((prev, next)),
+                      );
+                      ref.listen<int>(
+                        source.select<int>(
+                          (v) => v,
+                          equals: (a, b) => (a - b).abs() < 5,
+                        ),
+                        (prev, next) => tolListenEvents.add((prev, next)),
+                      );
+                      final watched = ref.watch<num>(target);
+                      return Text('val=$watched');
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('val=0'), findsOneWidget);
+
+        // 1) Switch watch<num> & listen<num> from ProviderSelect<int, int> to ProviderSelect<int, double>
+        useDouble = true;
+        rebuildHost();
+        await tester.pump();
+        expect(find.text('val=0.5'), findsOneWidget);
+
+        // 2) Suppressed update (0 -> 3, |0-3| < 5) followed by unrelated rebuild, then 3 -> 6 (|0-6| >= 5)
+        raw = 3;
+        container.refresh(source);
+        await tester.pumpAndSettle();
+        expect(find.text('val=3.5'), findsOneWidget);
+        expect(numListenEvents, [(0.5, 3.5)]);
+        expect(tolListenEvents, isEmpty);
+
+        // Unrelated rebuild triggers rebind on tolerance listen slot
+        rebuildHost();
+        await tester.pumpAndSettle();
+
+        // Now raw = 6: |0 - 6| = 6 >= 5 -> must fire (0, 6)!
+        raw = 6;
+        container.refresh(source);
+        await tester.pumpAndSettle();
+        expect(find.text('val=6.5'), findsOneWidget);
+        expect(tolListenEvents, [(0, 6)]);
+
+        await tester.pumpWidget(const SizedBox());
+        container.dispose();
+      },
+    );
+  });
+
+  group('Review Round 7 regressions', () {
+    testWidgets(
+      'WidgetRef.watch and WidgetRef.listen update across multi-stage chained select and dynamic threshold rebind after suppressed updates',
+      (tester) async {
+        var itemState = (0, const _R7WidgetItem(1, 'Alice'));
+        final itemProv = Provider<(int, _R7WidgetItem)>((_) => itemState);
+
+        var count = 0;
+        final counter = Provider<int>((_) => count);
+        var threshold = 100;
+        late void Function() rebuildParent;
+
+        final thresholdListenEvents = <(bool?, bool)>[];
+        final container = ProviderContainer();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            container: container,
+            child: _TestApp(
+              home: StatefulBuilder(
+                builder: (context, setState) {
+                  rebuildParent = () => setState(() {});
+                  return Consumer(
+                    builder: (context, ref) {
+                      final label = ref.watch(
+                        itemProv
+                            .select((s) => s.$2)
+                            .select((item) => item.label),
+                      );
+                      final aboveSelect = counter.select(
+                        (c) => c >= threshold,
+                      );
+                      ref.listen<bool>(
+                        aboveSelect,
+                        (prev, next) => thresholdListenEvents.add((prev, next)),
+                      );
+                      final isAbove = ref.watch(aboveSelect);
+                      return Text('label=$label above=$isAbove');
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('label=Alice above=false'), findsOneWidget);
+
+        // 1) Multi-stage select: id 1 -> 2 ('Alice'), then id 2 -> 1 ('Bob')
+        itemState = (1, const _R7WidgetItem(2, 'Alice'));
+        container.refresh(itemProv);
+        await tester.pumpAndSettle();
+        expect(find.text('label=Alice above=false'), findsOneWidget);
+
+        itemState = (2, const _R7WidgetItem(1, 'Bob'));
+        container.refresh(itemProv);
+        await tester.pumpAndSettle();
+        expect(find.text('label=Bob above=false'), findsOneWidget);
+
+        // 2) Dynamic threshold rebind after suppressed update:
+        // count 0 -> 50 (suppressed under threshold = 100)
+        count = 50;
+        container.refresh(counter);
+        await tester.pumpAndSettle();
+        expect(find.text('label=Bob above=false'), findsOneWidget);
+        expect(thresholdListenEvents, isEmpty);
+
+        // Parent lowers threshold to 40 while count is settled at 50 -> renders above=true
+        threshold = 40;
+        rebuildParent();
+        await tester.pumpAndSettle();
+        expect(find.text('label=Bob above=true'), findsOneWidget);
+
+        // count drops 50 -> 30 -> widget MUST rebuild to above=false and listener MUST fire (true, false)!
+        count = 30;
+        container.refresh(counter);
+        await tester.pumpAndSettle();
+        expect(find.text('label=Bob above=false'), findsOneWidget);
+        expect(thresholdListenEvents, [(true, false)]);
+
+        await tester.pumpWidget(const SizedBox());
+        container.dispose();
+      },
+    );
+  });
+
+  group('Review Round 8 regressions', () {
+    testWidgets(
+      'ConsumerState.didUpdateWidget safely uses new ProviderContainer on simultaneous ProviderScope swap and WidgetRef.listen subscriptions reflect closed state',
+      (tester) async {
+        final labelP = Provider<String>((_) => 'default');
+        final counterP = Provider<int>((_) => 0);
+        final counterTok = counterP.mutation<void>(#inc);
+
+        final c1 = ProviderContainer(
+          overrides: [labelP.overrideWithValue('C1')],
+        );
+        final c2 = ProviderContainer(
+          overrides: [labelP.overrideWithValue('C2')],
+        );
+
+        final didUpdateReads = <String>[];
+        final listenedValues = <int>[];
+        ProviderSubscription<int>? lifecycleSub;
+        ProviderSubscription<int>? buildSub;
+        var enableBuildListen = true;
+
+        Widget buildTree({
+          required ProviderContainer activeContainer,
+          required int version,
+        }) {
+          return ProviderScope(
+            container: activeContainer,
+            child: _TestApp(
+              home: Column(
+                children: [
+                  _R8DidUpdateConsumer(
+                    version: version,
+                    labelProvider: labelP,
+                    counterProvider: counterP,
+                    onInitSub: (s) => lifecycleSub = s,
+                    onDidUpdateRead: didUpdateReads.add,
+                    onCounterEvent: listenedValues.add,
+                  ),
+                  Consumer(
+                    builder: (context, ref) {
+                      if (enableBuildListen) {
+                        buildSub = ref.listen<int>(counterP, (_, _) {});
+                      }
+                      return const SizedBox();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(buildTree(activeContainer: c1, version: 1));
+        expect(find.text('v=1:C1'), findsOneWidget);
+        expect(lifecycleSub!.closed, isFalse);
+        expect(buildSub!.closed, isFalse);
+        final firstLifecycleSub = lifecycleSub!;
+        final firstBuildSub = buildSub!;
+
+        // Simultaneously swap ProviderScope from c1 -> c2, dispose c1 right before/during swap test,
+        // and update _R8DidUpdateConsumer(version: 2) so didUpdateWidget runs in the same rebuild!
+        await tester.pumpWidget(buildTree(activeContainer: c2, version: 2));
+        c1.dispose();
+
+        // didUpdateWidget read 'C2' from c2 (not stale/disposed c1), and previous subscriptions report closed!
+        expect(didUpdateReads, ['C2']);
+        expect(find.text('v=2:C2'), findsOneWidget);
+        expect(firstLifecycleSub.closed, isTrue);
+        expect(firstBuildSub.closed, isTrue);
+        expect(buildSub!.closed, isFalse);
+
+        // Listener registered inside didUpdateWidget is bound to c2 and receives c2 mutations
+        await c2.invoke(
+          counterP.mutate(counterTok, (ref) async => ref.state = 42),
+        );
+        await tester.pumpAndSettle();
+        expect(listenedValues, [42]);
+
+        // Omitting build-scoped ref.listen on next build marks that wrapper subscription closed
+        final secondBuildSub = buildSub!;
+        expect(secondBuildSub.closed, isFalse);
+        enableBuildListen = false;
+        await tester.pumpWidget(buildTree(activeContainer: c2, version: 3));
+        expect(secondBuildSub.closed, isTrue);
+
+        // Unmounting marks active subscriptions closed
+        await tester.pumpWidget(const SizedBox());
+        c2.dispose();
+      },
+    );
+  });
+
+  group('Review Round 9 regressions', () {
+    testWidgets(
+      'WidgetRef.watch synchronizes accepted select baselines to rendered values on unrelated rebuilds after suppressed updates',
+      (tester) async {
+        var count = 0;
+        final counter = Provider<int>((_) => count);
+
+        var itemState = (0, const _R7WidgetItem(1, 'Alice'));
+        final itemProv = Provider<(int, _R7WidgetItem)>((_) => itemState);
+
+        final container = ProviderContainer();
+        late void Function() triggerUnrelatedRebuild;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            container: container,
+            child: _TestApp(
+              home: StatefulBuilder(
+                builder: (context, setState) {
+                  triggerUnrelatedRebuild = () => setState(() {});
+                  return Consumer(
+                    builder: (context, ref) {
+                      final tolVal = ref.watch<int>(
+                        counter.select<int>(
+                          (v) => v,
+                          equals: (a, b) => (a - b).abs() < 5,
+                        ),
+                      );
+                      final label = ref.watch<String>(
+                        itemProv
+                            .select((s) => s.$2)
+                            .select((item) => item.label),
+                      );
+                      return Text('tol=$tolVal label=$label');
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('tol=0 label=Alice'), findsOneWidget);
+
+        // 1) Suppressed updates: 0 -> 4 (|0 - 4| < 5) and (1, 'Alice') -> (1, 'Bob') (stage 0 id 1 == 1)
+        count = 4;
+        itemState = (1, const _R7WidgetItem(1, 'Bob'));
+        container.refresh(counter);
+        container.refresh(itemProv);
+        await tester.pumpAndSettle();
+        expect(find.text('tol=0 label=Alice'), findsOneWidget);
+
+        // 2) Unrelated parent rebuild renders live values tol=4 and label=Bob
+        triggerUnrelatedRebuild();
+        await tester.pumpAndSettle();
+        expect(find.text('tol=4 label=Bob'), findsOneWidget);
+
+        // 3) Subsequent updates relative to the rendered UI:
+        // count 4 -> -2 (|4 - (-2)| = 6 >= 5, even though |0 - (-2)| = 2 < 5)
+        // itemState -> (2, _R7WidgetItem(2, 'Alice')) ('Alice' != 'Bob', even though initial build saw 'Alice')
+        count = -2;
+        container.refresh(counter);
+        await tester.pumpAndSettle();
+        expect(find.text('tol=-2 label=Bob'), findsOneWidget);
+
+        itemState = (2, const _R7WidgetItem(2, 'Alice'));
+        container.refresh(itemProv);
+        await tester.pumpAndSettle();
+        expect(find.text('tol=-2 label=Alice'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        container.dispose();
+      },
+    );
+
+    testWidgets(
+      'Consumer ref.listen(provider.select(...)) rebinds cleanly when dynamic index grows beyond historical suppressed baseline and _markNeedsBuildSafely handles synchronous localization during initial mount',
+      (tester) async {
+        // 1) Dynamic list index in ref.listen(provider.select(...)) inside Consumer.build()
+        var listState = (items: <String>['a'], activeIndex: 0);
+        final listProv = Provider<({List<String> items, int activeIndex})>(
+          (_) => listState,
+        );
+        final c1 = ProviderContainer();
+        final listenEvents = <(String?, String)>[];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            container: c1,
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Consumer(
+                builder: (context, ref) {
+                  final idx = ref.watch(
+                    listProv.select((s) => s.activeIndex),
+                  );
+                  ref.listen<String>(
+                    listProv.select((s) => s.items[idx]),
+                    (prev, next) => listenEvents.add((prev, next)),
+                  );
+                  return Text('idx=$idx:${listState.items[idx]}');
+                },
+              ),
+            ),
+          ),
+        );
+        expect(find.text('idx=0:a'), findsOneWidget);
+
+        // items[0] stays 'a' (suppressed on old listener), activeIndex becomes 1 (rebuilds Consumer to s.items[1])
+        listState = (items: <String>['a', 'b'], activeIndex: 1);
+        c1.refresh(listProv);
+        await tester.pumpAndSettle();
+        expect(find.text('idx=1:b'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Subsequent update to items[1] notifies listener cleanly
+        listState = (items: <String>['a', 'B'], activeIndex: 1);
+        c1.refresh(listProv);
+        await tester.pumpAndSettle();
+        expect(listenEvents, [('b', 'B')]);
+
+        await tester.pumpWidget(const SizedBox());
+        c1.dispose();
+
+        // 2) Synchronous cross-scope localization during initial mount across Consumer, ConsumerWidget, and ConsumerStatefulWidget
+        const scope = Scope<String>.required('r14MountScope');
+        var useScope = false;
+        final greeting = Provider<String>(
+          (ref) => useScope ? 'Hi ${ref.scope(scope)}' : 'Hello',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [scope.overrideWithValue('Root')],
+            child: ProviderScope(
+              overrides: [scope.overrideWithValue('Child')],
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Column(
+                  children: [
+                    Consumer(
+                      builder: (context, ref) =>
+                          Text('C:${ref.watch(greeting)}'),
+                    ),
+                    _R14ConsumerWidgetWatcher(greeting: greeting),
+                    _R14ConsumerStatefulWatcher(greeting: greeting),
+                    Consumer(
+                      builder: (context, ref) {
+                        if (!useScope) {
+                          useScope = true;
+                          final v = ref.refresh(greeting);
+                          return Text('Trigger:$v');
+                        }
+                        return Text('Trigger:${ref.watch(greeting)}');
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        expect(find.text('C:Hi Child'), findsOneWidget);
+        expect(find.text('CW:Hi Child'), findsOneWidget);
+        expect(find.text('CSW:Hi Child'), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _R14ConsumerWidgetWatcher extends ConsumerWidget {
+  const _R14ConsumerWidgetWatcher({required this.greeting});
+  final Provider<String> greeting;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) =>
+      Text('CW:${ref.watch(greeting)}');
+}
+
+class _R14ConsumerStatefulWatcher extends ConsumerStatefulWidget {
+  const _R14ConsumerStatefulWatcher({required this.greeting});
+  final Provider<String> greeting;
+
+  @override
+  ConsumerState<_R14ConsumerStatefulWatcher> createState() =>
+      _R14ConsumerStatefulWatcherState();
+}
+
+class _R14ConsumerStatefulWatcherState
+    extends ConsumerState<_R14ConsumerStatefulWatcher> {
+  @override
+  Widget build(BuildContext context) =>
+      Text('CSW:${ref.watch(widget.greeting)}');
+}
+
+class _R8DidUpdateConsumer extends ConsumerStatefulWidget {
+  const _R8DidUpdateConsumer({
+    required this.version,
+    required this.labelProvider,
+    required this.counterProvider,
+    required this.onInitSub,
+    required this.onDidUpdateRead,
+    required this.onCounterEvent,
+  });
+
+  final int version;
+  final Provider<String> labelProvider;
+  final Provider<int> counterProvider;
+  final void Function(ProviderSubscription<int> sub) onInitSub;
+  final void Function(String label) onDidUpdateRead;
+  final void Function(int value) onCounterEvent;
+
+  @override
+  ConsumerState<_R8DidUpdateConsumer> createState() =>
+      _R8DidUpdateConsumerState();
+}
+
+class _R8DidUpdateConsumerState extends ConsumerState<_R8DidUpdateConsumer> {
+  ProviderSubscription<int>? _updateSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final sub = ref.listen<int>(widget.counterProvider, (_, _) {});
+    widget.onInitSub(sub);
+  }
+
+  @override
+  void didUpdateWidget(covariant _R8DidUpdateConsumer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.version != widget.version) {
+      widget.onDidUpdateRead(ref.read(widget.labelProvider));
+      _updateSub?.close();
+      _updateSub = ref.listen<int>(
+        widget.counterProvider,
+        (_, next) => widget.onCounterEvent(next),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = ref.watch(widget.labelProvider);
+    return Text('v=${widget.version}:$label');
+  }
+}
+
+final class _R7WidgetItem {
+  const _R7WidgetItem(this.id, this.label);
+  final int id;
+  final String label;
+
+  @override
+  bool operator ==(Object other) => other is _R7WidgetItem && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
+class _DeactivateAwareConsumer extends ConsumerStatefulWidget {
+  const _DeactivateAwareConsumer({
+    super.key,
+    required this.provider,
+    required this.onDeactivateRead,
+  });
+
+  final Provider<String> provider;
+  final void Function(String value) onDeactivateRead;
+
+  @override
+  ConsumerState<_DeactivateAwareConsumer> createState() =>
+      _DeactivateAwareConsumerState();
+}
+
+class _DeactivateAwareConsumerState
+    extends ConsumerState<_DeactivateAwareConsumer> {
+  String readCurrent() => ref.read(widget.provider);
+
+  @override
+  void deactivate() {
+    widget.onDeactivateRead(ref.read(widget.provider));
+    super.deactivate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text('label=${ref.watch(widget.provider)}');
+  }
 }
 
 class _InitStateRefWidget extends ConsumerStatefulWidget {

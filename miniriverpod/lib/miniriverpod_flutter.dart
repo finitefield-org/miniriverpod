@@ -253,6 +253,8 @@ final class _SelectBuildListenSlot<S> extends _AnyBuildListenSlot {
 final class _WidgetSubscriptionManager {
   _WidgetSubscriptionManager({required this.onMarkNeedsBuild});
 
+  static int activeBuildDepth = 0;
+
   final void Function() onMarkNeedsBuild;
 
   // Whole-provider watches keyed by collision-free ProviderKey
@@ -281,7 +283,10 @@ final class _WidgetSubscriptionManager {
   }
 
   void beginBuild() {
-    _isBuilding = true;
+    if (!_isBuilding) {
+      _isBuilding = true;
+      activeBuildDepth++;
+    }
     _watchedKeysThisBuild.clear();
     _selectWatchCursor = 0;
     _prevListenSlots = _activeListenSlots;
@@ -292,15 +297,17 @@ final class _WidgetSubscriptionManager {
   }
 
   void endBuild() {
-    _isBuilding = false;
+    if (_isBuilding) {
+      _isBuilding = false;
+      if (activeBuildDepth > 0) activeBuildDepth--;
+    }
 
-    if (_providerWatches.length != _watchedKeysThisBuild.length) {
-      final toRemove = _providerWatches.keys
-          .where((k) => !_watchedKeysThisBuild.contains(k))
-          .toList();
-      for (final k in toRemove) {
-        _providerWatches.remove(k)?.close();
-      }
+    final toRemove = <ProviderKey>[
+      for (final k in _providerWatches.keys)
+        if (!_watchedKeysThisBuild.contains(k)) k,
+    ];
+    for (final k in toRemove) {
+      _providerWatches.remove(k)?.close();
     }
 
     while (_selectWatchSlots.length > _selectWatchCursor) {
@@ -325,14 +332,19 @@ final class _WidgetSubscriptionManager {
     if (_isUnmounted) {
       throw StateError('Cannot use WidgetRef after widget unmount.');
     }
+    if (!_isBuilding) {
+      throw StateError(
+        'WidgetRef.watch can only be used inside build(). Use ref.read or ref.listen outside build().',
+      );
+    }
     if (target is ProviderBase<S>) {
       final k = target.key;
-      _watchedKeysThisBuild.add(k);
       if (!_providerWatches.containsKey(k)) {
         _providerWatches[k] = container.listen<S>(target, (_, _) {
           onMarkNeedsBuild();
         });
       }
+      _watchedKeysThisBuild.add(k);
       return container.read<S>(target);
     }
 
@@ -340,7 +352,7 @@ final class _WidgetSubscriptionManager {
       final existingSub = _selectWatchSlots[_selectWatchCursor].sub;
       if (existingSub is ProviderSubscription<S> &&
           target is ProviderSelect<Object?, S> &&
-          target.rebind(existingSub)) {
+          target.rebind(existingSub, null, true)) {
         _selectWatchCursor++;
         return existingSub.read();
       }
@@ -380,10 +392,14 @@ final class _WidgetSubscriptionManager {
         fireImmediately: fireImmediately,
       );
       _lifecycleListens.add(sub);
-      return ProviderSubscription<S>(() {
-        _lifecycleListens.remove(sub);
-        sub.close();
-      }, sub.read);
+      return ProviderSubscription<S>(
+        () {
+          _lifecycleListens.remove(sub);
+          sub.close();
+        },
+        sub.read,
+        () => sub.closed,
+      );
     }
 
     final originKey = target.originKey;
@@ -408,6 +424,7 @@ final class _WidgetSubscriptionManager {
         return ProviderSubscription<S>(
           matchedPrev.close,
           () => matchedPrev!.sub!.read(),
+          () => matchedPrev!.isClosed,
         );
       }
 
@@ -421,7 +438,11 @@ final class _WidgetSubscriptionManager {
         fireImmediately: fireImmediately,
       );
       _activeListenSlots.add(slot);
-      return ProviderSubscription<S>(slot.close, () => slot.sub!.read());
+      return ProviderSubscription<S>(
+        slot.close,
+        () => slot.sub!.read(),
+        () => slot.isClosed,
+      );
     }
 
     final selectTarget = target as ProviderSelect<Object?, S>;
@@ -448,6 +469,7 @@ final class _WidgetSubscriptionManager {
       return ProviderSubscription<S>(
         matchedPrev.close,
         () => matchedPrev!.sub!.read(),
+        () => matchedPrev!.isClosed,
       );
     }
 
@@ -461,11 +483,18 @@ final class _WidgetSubscriptionManager {
       fireImmediately: fireImmediately,
     );
     _activeListenSlots.add(slot);
-    return ProviderSubscription<S>(slot.close, () => slot.sub!.read());
+    return ProviderSubscription<S>(
+      slot.close,
+      () => slot.sub!.read(),
+      () => slot.isClosed,
+    );
   }
 
   void disposeAll() {
-    _isBuilding = false;
+    if (_isBuilding) {
+      _isBuilding = false;
+      if (activeBuildDepth > 0) activeBuildDepth--;
+    }
 
     for (final sub in _providerWatches.values) {
       sub.close();
@@ -530,6 +559,8 @@ class _ConsumerState extends State<Consumer> {
   void _markNeedsBuildSafely() {
     if (!mounted) return;
     if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle &&
+        _WidgetSubscriptionManager.activeBuildDepth == 0 &&
+        !(context.owner?.debugBuilding ?? false) &&
         !_subs.isBuilding) {
       setState(() {});
       return;
@@ -614,6 +645,8 @@ class ConsumerWidgetElement extends ComponentElement {
   void _markNeedsBuildSafely() {
     if (!mounted) return;
     if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle &&
+        _WidgetSubscriptionManager.activeBuildDepth == 0 &&
+        !(owner?.debugBuilding ?? false) &&
         !_subs.isBuilding) {
       markNeedsBuild();
       return;
@@ -704,10 +737,14 @@ class ConsumerStatefulElement extends StatefulElement {
   );
 
   bool _rebuildScheduled = false;
+  bool _isActive = true;
+  bool _needsContainerCheck = true;
 
   void _markNeedsBuildSafely() {
-    if (!mounted) return;
+    if (!mounted || !_isActive) return;
     if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle &&
+        _WidgetSubscriptionManager.activeBuildDepth == 0 &&
+        !(owner?.debugBuilding ?? false) &&
         !_subs.isBuilding) {
       markNeedsBuild();
       return;
@@ -718,7 +755,10 @@ class ConsumerStatefulElement extends StatefulElement {
       WidgetsBinding.instance.scheduleFrame();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !_isActive) {
+        _rebuildScheduled = false;
+        return;
+      }
       _rebuildScheduled = false;
       // Element の再描画要求（State.setState は使わない）
       markNeedsBuild();
@@ -726,8 +766,31 @@ class ConsumerStatefulElement extends StatefulElement {
   }
 
   @override
+  /// Marks container lookup dirty when inherited [ProviderScope] changes before [State.didUpdateWidget].
+  void didChangeDependencies() {
+    _needsContainerCheck = true;
+    super.didChangeDependencies();
+  }
+
+  @override
+  /// Marks the element active again after reparenting so scope changes are re-checked.
+  void activate() {
+    _isActive = true;
+    _needsContainerCheck = true;
+    super.activate();
+  }
+
+  @override
+  /// Marks the element inactive before [State.deactivate] runs so [ConsumerState.ref] avoids unsafe ancestor lookups.
+  void deactivate() {
+    _isActive = false;
+    super.deactivate();
+  }
+
+  @override
   /// Releases provider subscriptions when the element is removed.
   void unmount() {
+    _isActive = false;
     _subs.markUnmounted();
     super.unmount();
   }
@@ -751,10 +814,19 @@ class ConsumerStatefulElement extends StatefulElement {
   }
 
   WidgetRef _ensureRef({required bool listen}) {
-    if (!mounted && _ref != null) {
+    if ((!mounted || !_isActive) && _ref != null) {
+      return _ref!;
+    }
+    if (!mounted || !_isActive) {
+      throw StateError(
+        'Cannot access WidgetRef while ConsumerStatefulElement is inactive or unmounted.',
+      );
+    }
+    if (!listen && !_needsContainerCheck && _ref != null) {
       return _ref!;
     }
     final newContainer = ProviderScope.of(this, listen: listen);
+    _needsContainerCheck = false;
     if (!identical(newContainer, _container)) {
       _subs.disposeAll();
       _container = newContainer;
