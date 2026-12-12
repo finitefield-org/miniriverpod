@@ -16,13 +16,16 @@ class User {
 }
 
 class UserApi {
+  User _user = const User(firstName: 'Alice');
+
   Future<User> me() async {
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    return const User(firstName: 'Alice');
+    return _user;
   }
 
   Future<void> rename({String? firstName}) async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
+    _user = _user.copyWith(firstName: firstName);
   }
 
   Stream<User> live() async* {
@@ -105,6 +108,8 @@ class UserProvider extends AsyncProvider<User?> {
 
         final fresh = await api.me();
         ref.state = AsyncData(fresh);
+        ref.cacheSet(#me, fresh);
+        ref.invalidate(currentUser);
       });
 }
 final userProvider = UserProvider();
