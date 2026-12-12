@@ -746,9 +746,13 @@ final class ProviderSelect<Source, Selected>
       (lastDeliveredSource, 0),
     );
     var lastSelected = acceptedStages.last as Selected;
-    var cachedReadSource = lastDeliveredSource;
-    var cachedReadSelected = lastSelected;
-    var hasCachedRead = true;
+    // Keep the source, its version and the projected value together. A failed
+    // projection must never pair a new source with the old selected value.
+    ({Source source, Selected value, (_Node<dynamic>?, int) stamp})? cachedRead = (
+      source: lastDeliveredSource,
+      value: lastSelected,
+      stamp: (deliveredNode, deliveredVersion),
+    );
     var first = true;
     var pendingDirtyRecovery = false;
     var failedOutsideAccepted = false;
@@ -763,18 +767,22 @@ final class ProviderSelect<Source, Selected>
         final seq = ++eventSeq;
         lastDeliveredSource = nextSource;
         lastDeliveredSeq = seq;
+        final stamp = (deliveredNode, deliveredVersion);
         if (fireImmediately && first) {
           first = false;
-          acceptedStages = activeSelect._evaluateAllStages(nextSource);
+          final initial = cachedRead;
+          if (initial == null ||
+              initial.stamp != stamp ||
+              !identical(initial.source, nextSource)) {
+            acceptedStages = activeSelect._evaluateAllStages(nextSource);
+          }
           stageBaselines = List<(Source, int)>.filled(
             acceptedStages.length,
             (nextSource, seq),
           );
           final nextSelected = acceptedStages.last as Selected;
           lastSelected = nextSelected;
-          cachedReadSource = nextSource;
-          cachedReadSelected = nextSelected;
-          hasCachedRead = true;
+          cachedRead = (source: nextSource, value: nextSelected, stamp: stamp);
           activeOnData(null, nextSelected);
           return;
         }
@@ -795,7 +803,7 @@ final class ProviderSelect<Source, Selected>
             nextSource,
           );
         } catch (_) {
-          hasCachedRead = false;
+          cachedRead = null;
           if (commitOnChange == null) {
             rethrow;
           }
@@ -805,13 +813,13 @@ final class ProviderSelect<Source, Selected>
           commitOnChange();
           return;
         }
-        cachedReadSource = nextSource;
-        if (hasLeaf) {
-          cachedReadSelected = nextSelectedObj as Selected;
-          hasCachedRead = true;
-        } else {
-          hasCachedRead = false;
-        }
+        cachedRead = hasLeaf
+            ? (
+                source: nextSource,
+                value: nextSelectedObj as Selected,
+                stamp: stamp,
+              )
+            : null;
         if (!changed) {
           if (commitOnChange != null && pendingDirtyRecovery) {
             bool shouldAttemptRecovery;
@@ -826,7 +834,7 @@ final class ProviderSelect<Source, Selected>
                       )
                       .$1;
             } catch (_) {
-              hasCachedRead = false;
+              cachedRead = null;
               pendingDirtyRecovery = true;
               failedOutsideAccepted = true;
               lastFailedStages = null;
@@ -932,21 +940,23 @@ final class ProviderSelect<Source, Selected>
         final seq = ++eventSeq;
         lastDeliveredSource = migratedSource;
         lastDeliveredSeq = seq;
-        if (!identical(migratedSource, cachedReadSource)) {
-          hasCachedRead = false;
-        }
+        cachedRead = null;
       },
     );
     final result = ProviderSubscription<Selected>(
       sub.close,
       () {
         final curSource = sub.read();
-        if (!hasCachedRead || !identical(curSource, cachedReadSource)) {
-          cachedReadSource = curSource;
-          cachedReadSelected = activeSelect._evaluateLeaf(curSource);
-          hasCachedRead = true;
+        final stamp = currentOriginStamp();
+        final cached = cachedRead;
+        if (cached != null &&
+            cached.stamp == stamp &&
+            identical(curSource, cached.source)) {
+          return cached.value;
         }
-        return cachedReadSelected;
+        final value = activeSelect._evaluateLeaf(curSource);
+        cachedRead = (source: curSource, value: value, stamp: stamp);
+        return value;
       },
       () => sub.closed,
     );
@@ -964,12 +974,12 @@ final class ProviderSelect<Source, Selected>
         }
         if (nextSelect.originKey != originKey) return false;
         final curSource = sub.read();
-        final (curOriginNode, curOriginVer) = currentOriginStamp();
+        final stamp = currentOriginStamp();
+        final (curOriginNode, curOriginVer) = stamp;
         final curStages = nextSelect._evaluateAllStages(curSource);
         final nextCachedSelected = curStages.last as Selected;
 
-        if (syncAcceptedToCurrent) {
-          final syncSeq = ++eventSeq;
+        void bindSelector() {
           activeSelect = nextSelect;
           if (typedOnData != null) {
             activeOnData = typedOnData;
@@ -977,9 +987,16 @@ final class ProviderSelect<Source, Selected>
           pendingDirtyRecovery = false;
           failedOutsideAccepted = false;
           lastFailedStages = null;
-          cachedReadSource = curSource;
-          cachedReadSelected = nextCachedSelected;
-          hasCachedRead = true;
+          cachedRead = (
+            source: curSource,
+            value: nextCachedSelected,
+            stamp: stamp,
+          );
+        }
+
+        bool syncToCurrent() {
+          final syncSeq = ++eventSeq;
+          bindSelector();
           acceptedStages = List<Object?>.of(curStages);
           stageBaselines = List<(Source, int)>.filled(
             curStages.length,
@@ -995,6 +1012,8 @@ final class ProviderSelect<Source, Selected>
           suppressCurrentEvent = false;
           return true;
         }
+
+        if (syncAcceptedToCurrent) return syncToCurrent();
 
         final isInFlight =
             !identical(deliveredNode, curOriginNode) ||
@@ -1016,7 +1035,6 @@ final class ProviderSelect<Source, Selected>
         var upSrc = settledSource;
         var upSeq = settledSeq;
         Object? upInput = settledSource;
-        var settledDomainFailed = false;
 
         for (var i = 0; i < newLen; i++) {
           final (baseSrc, baseSeq) = (i < newLen - 1 && i < oldLen - 1)
@@ -1026,8 +1044,7 @@ final class ProviderSelect<Source, Selected>
           try {
             candVal = nextSelect._projectStageAt(i, upInput);
           } catch (_) {
-            settledDomainFailed = true;
-            break;
+            return syncToCurrent();
           }
           if (upSeq == baseSeq && identical(upSrc, baseSrc)) {
             nextAcceptedStages[i] = candVal;
@@ -1056,33 +1073,6 @@ final class ProviderSelect<Source, Selected>
           }
         }
 
-        if (settledDomainFailed) {
-          final syncSeq = ++eventSeq;
-          activeSelect = nextSelect;
-          if (typedOnData != null) {
-            activeOnData = typedOnData;
-          }
-          pendingDirtyRecovery = false;
-          failedOutsideAccepted = false;
-          lastFailedStages = null;
-          cachedReadSource = curSource;
-          cachedReadSelected = nextCachedSelected;
-          hasCachedRead = true;
-          acceptedStages = List<Object?>.of(curStages);
-          stageBaselines = List<(Source, int)>.filled(
-            curStages.length,
-            (curSource, syncSeq),
-          );
-          lastSelected = nextCachedSelected;
-          lastDeliveredSource = curSource;
-          lastDeliveredSeq = syncSeq;
-          deliveredNode = curOriginNode;
-          deliveredVersion = curOriginVer;
-          syncedUntilNode = curOriginNode;
-          syncedUntilVersion = curOriginVer;
-          suppressCurrentEvent = false;
-          return true;
-        }
         final nextLastSelected = nextAcceptedStages.last as Selected;
 
         if (allocateNewSettledSeq) {
@@ -1090,16 +1080,7 @@ final class ProviderSelect<Source, Selected>
           lastDeliveredSource = settledSource;
           lastDeliveredSeq = settledSeq;
         }
-        activeSelect = nextSelect;
-        if (typedOnData != null) {
-          activeOnData = typedOnData;
-        }
-        pendingDirtyRecovery = false;
-        failedOutsideAccepted = false;
-        lastFailedStages = null;
-        cachedReadSource = curSource;
-        cachedReadSelected = nextCachedSelected;
-        hasCachedRead = true;
+        bindSelector();
         acceptedStages = nextAcceptedStages;
         stageBaselines = nextStageBaselines;
         lastSelected = nextLastSelected;
@@ -3308,6 +3289,10 @@ class ProviderContainer {
       () {
         _checkNotDisposed();
         _flushPendingCascadeNodeIfNeeded(key);
+        // The origin can already be on a newer build before its event arrives.
+        if (provider is _FutureProvider) {
+          return _ensureNode(provider).state as S;
+        }
         return (_nodes[key] ?? n).state as S;
       },
       () => _isDisposed,
