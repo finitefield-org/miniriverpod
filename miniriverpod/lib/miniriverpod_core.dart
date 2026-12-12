@@ -1120,6 +1120,7 @@ final class ProviderSelect<Source, Selected>
               (existingDep == null || existingDep._needsPostResetRecovery)
               ? -1
               : existingDep._version;
+          ref._syncPostAwaitDependenciesIfNeeded();
         }
         rethrow;
       }
@@ -1132,6 +1133,7 @@ final class ProviderSelect<Source, Selected>
           buildDeps.deps.add(depKey);
           buildDeps.wholeDeps.add(depKey);
           buildDeps.depVersions.putIfAbsent(depKey, () => depNode._version);
+          ref._syncPostAwaitDependenciesIfNeeded();
         }
         depNode.scheduleDisposeIfNeeded(targetOwner);
         rethrow;
@@ -2838,6 +2840,8 @@ final class _AsyncNode<S> extends _Node<S> {
   @override
   void dispose() {
     _disposed = true;
+    // A suspended builder may still resume and try to localize descendants.
+    _activeProbe?.isActive = false;
     _activeProbe = null;
     _cancelDisposeTimer();
     _closeCommittedBuildKeepLinks();
@@ -3479,6 +3483,9 @@ class ProviderContainer {
               asyncNode._buildId == buildId &&
               identical(_nodes[key], asyncNode)) {
             _setDependencies(key, buildDeps.snapshot());
+            // Invalidation has no waiting caller. A pending future alone
+            // should not keep an unwatched autoDispose node alive.
+            asyncNode.scheduleDisposeIfNeeded(this);
           }
           res.then(
             (value) {
@@ -3849,6 +3856,50 @@ class ProviderContainer {
       probe: effectiveProbe,
     );
     final buildId = ++node._buildId;
+    bool isCurrentBuild() =>
+        !_isDisposed &&
+        !node._disposed &&
+        !node._controller.isClosed &&
+        node._buildId == buildId &&
+        identical(_nodes[key], node);
+
+    void finishProbe() {
+      effectiveProbe?.isActive = false;
+      if (identical(node._activeProbe, effectiveProbe)) {
+        node._activeProbe = null;
+      }
+    }
+
+    Future<T> localizedResult(_ProbeContext activeProbe) {
+      // A superseded refresh may still resolve for its caller, but must not
+      // evict or roll back a newer ancestor build.
+      if (isCurrentBuild()) {
+        ref._closeBuildKeepLinks();
+        _rollbackProbeCache(activeProbe);
+        _preserveProbeDependencies(key, buildDeps);
+        if (inheritedProbe) {
+          _notifyChildMigrationCheck(key);
+          activeProbe.localizeLiveDescendants(this);
+          return _refreshValueLocal<T>(provider, keepPrevious: keepPrevious);
+        }
+        if (ref._hasNoExternalProbeRetainers(node)) {
+          _disposeUnretainedReverseDependentsOf(key);
+          _disposeNode(key, preserveRecordedOverrides: true);
+        } else {
+          _invalidateTyped(
+            provider,
+            canonicalKey: key,
+            keepPrevious: keepPrevious,
+          );
+        }
+      }
+      final target = inheritedProbe ? this : activeProbe.descendant;
+      if (target._isDisposed) {
+        return Future<T>.error(CancelledMutation('container disposed'));
+      }
+      return target.read<Future<T>>(provider.future);
+    }
+
     try {
       final res = (actualProvider as AsyncProvider<dynamic>)._buildWithCore(ref);
       if (effectiveProbe != null && effectiveProbe.localizedToChild) {
@@ -3859,180 +3910,57 @@ class ProviderContainer {
       }
       if (res is Future) {
         ref._asyncSuspended = true;
-        if (effectiveProbe != null) {
-          effectiveProbe.isAsyncInFlight = true;
-        }
-        if (!node._disposed &&
-            !node._controller.isClosed &&
-            node._buildId == buildId &&
-            identical(_nodes[key], node)) {
+        effectiveProbe?.isAsyncInFlight = true;
+        if (isCurrentBuild()) {
           _setDependencies(key, buildDeps.snapshot());
         }
         return res.then<T>(
           (value) {
-            effectiveProbe?.isActive = false;
-            if (identical(node._activeProbe, effectiveProbe)) {
-              node._activeProbe = null;
-            }
+            finishProbe();
             if (effectiveProbe != null && effectiveProbe.localizedToChild) {
-              if (!_isDisposed &&
-                  !node._disposed &&
-                  !node._controller.isClosed &&
-                  node._buildId == buildId &&
-                  identical(_nodes[key], node)) {
-                ref._closeBuildKeepLinks();
-                _rollbackProbeCache(effectiveProbe);
-                _preserveProbeDependencies(key, buildDeps);
-                if (inheritedProbe) {
-                  _notifyChildMigrationCheck(key);
-                  effectiveProbe.localizeLiveDescendants(this);
-                  return _refreshValueLocal<T>(
-                    provider,
-                    keepPrevious: keepPrevious,
-                  );
-                }
-                if (ref._hasNoExternalProbeRetainers(node)) {
-                  _disposeUnretainedReverseDependentsOf(key);
-                  _disposeNode(key, preserveRecordedOverrides: true);
-                } else {
-                  _invalidateTyped(
-                    provider,
-                    canonicalKey: key,
-                    keepPrevious: keepPrevious,
-                  );
-                }
-              }
-              if (inheritedProbe) {
-                return read<Future<T>>(provider.future);
-              }
-              if (!effectiveProbe.descendant._isDisposed) {
-                return effectiveProbe.descendant.read<Future<T>>(
-                  provider.future,
-                );
-              }
-              return Future<T>.error(CancelledMutation('container disposed'));
+              return localizedResult(effectiveProbe);
             }
-            if (!_isDisposed &&
-                !node._disposed &&
-                !node._controller.isClosed &&
-                node._buildId == buildId &&
-                identical(_nodes[key], node)) {
+            if (isCurrentBuild()) {
               _finalizeAsyncDependencies(key, buildDeps);
-              node.state = ap.makeData(value);
-              node.scheduleDisposeIfNeeded(this);
+              if (isCurrentBuild()) {
+                node.state = ap.makeData(value);
+                node.scheduleDisposeIfNeeded(this);
+              }
             }
             return value as T;
           },
           onError: (Object e, StackTrace st) {
-            effectiveProbe?.isActive = false;
-            if (identical(node._activeProbe, effectiveProbe)) {
-              node._activeProbe = null;
-            }
+            finishProbe();
             if (effectiveProbe != null &&
                 (e is _LocalizeToChildSignal ||
                     effectiveProbe.localizedToChild)) {
-              ref._closeBuildKeepLinks();
-              _rollbackProbeCache(effectiveProbe);
-              _preserveProbeDependencies(key, buildDeps);
-              if (inheritedProbe) {
-                _notifyChildMigrationCheck(key);
-                effectiveProbe.localizeLiveDescendants(this);
-                return _refreshValueLocal<T>(
-                  provider,
-                  keepPrevious: keepPrevious,
-                );
-              }
-              if (_hasNoExternalRetainers(key)) {
-                _disposeUnretainedReverseDependentsOf(key);
-                _disposeNode(key, preserveRecordedOverrides: true);
-              } else {
-                _invalidateTyped(
-                  provider,
-                  canonicalKey: key,
-                  keepPrevious: keepPrevious,
-                );
-              }
-              if (!effectiveProbe.descendant._isDisposed) {
-                return effectiveProbe.descendant.read<Future<T>>(
-                  provider.future,
-                );
-              }
-              return Future<T>.error(
-                CancelledMutation('container disposed'),
-                st,
-              );
+              return localizedResult(effectiveProbe);
             }
-            if (!_isDisposed &&
-                !node._disposed &&
-                !node._controller.isClosed &&
-                node._buildId == buildId &&
-                identical(_nodes[key], node)) {
+            if (isCurrentBuild()) {
               _finalizeAsyncDependencies(key, buildDeps);
-              node.state = hasPrev
-                  ? ap.makeError(e, st, prev)
-                  : ap.makeError(e, st);
-              _notifyDidFail(actualProvider, e, st);
-              node.scheduleDisposeIfNeeded(this);
+              if (isCurrentBuild()) {
+                node.state = hasPrev
+                    ? ap.makeError(e, st, prev)
+                    : ap.makeError(e, st);
+                _notifyDidFail(actualProvider, e, st);
+                node.scheduleDisposeIfNeeded(this);
+              }
             }
             return Future<T>.error(e, st);
           },
         );
-      } else {
-        effectiveProbe?.isActive = false;
-        if (identical(node._activeProbe, effectiveProbe)) {
-          node._activeProbe = null;
-        }
-        if (!_isDisposed &&
-            !node._disposed &&
-            !node._controller.isClosed &&
-            node._buildId == buildId &&
-            identical(_nodes[key], node)) {
-          _setDependencies(key, buildDeps);
-          node.state = ap.makeData(res);
-          node.scheduleDisposeIfNeeded(this);
-        }
-        return Future<T>.value(res as T);
       }
-    } on _LocalizeToChildSignal {
-      effectiveProbe?.isActive = false;
-      if (identical(node._activeProbe, effectiveProbe)) {
-        node._activeProbe = null;
+      finishProbe();
+      if (isCurrentBuild()) {
+        _setDependencies(key, buildDeps);
+        node.state = ap.makeData(res);
+        node.scheduleDisposeIfNeeded(this);
       }
-      for (final entry in buildDeps.crossWatchSubs) {
-        entry.close();
-      }
-      ref._closeBuildKeepLinks();
-      _rollbackProbeCache(effectiveProbe);
-      _preserveProbeDependencies(key, buildDeps);
-      node._closeCrossWatchSubs();
-      node.runDisposers();
-      node._sub?.cancel();
-      node._sub = null;
-      for (final depKey in buildDeps.deps) {
-        _nodes[depKey]?.scheduleDisposeIfNeeded(this);
-      }
-      if (inheritedProbe) {
-        _notifyChildMigrationCheck(key);
-        effectiveProbe?.localizeLiveDescendants(this);
-        return _refreshValueLocal<T>(provider, keepPrevious: keepPrevious);
-      }
-      if (_hasNoExternalRetainers(key)) {
-        _disposeUnretainedReverseDependentsOf(key);
-        _disposeNode(key, preserveRecordedOverrides: true);
-      } else {
-        _invalidateTyped(
-          provider,
-          canonicalKey: key,
-          keepPrevious: keepPrevious,
-        );
-      }
-      rethrow;
+      return Future<T>.value(res as T);
     } catch (e, st) {
-      if (effectiveProbe != null && effectiveProbe.localizedToChild) {
-        effectiveProbe.isActive = false;
-        if (identical(node._activeProbe, effectiveProbe)) {
-          node._activeProbe = null;
-        }
+      finishProbe();
+      if (e is _LocalizeToChildSignal ||
+          (effectiveProbe != null && effectiveProbe.localizedToChild)) {
         for (final entry in buildDeps.crossWatchSubs) {
           entry.close();
         }
@@ -4048,7 +3976,7 @@ class ProviderContainer {
         }
         if (inheritedProbe) {
           _notifyChildMigrationCheck(key);
-          effectiveProbe.localizeLiveDescendants(this);
+          effectiveProbe?.localizeLiveDescendants(this);
           return _refreshValueLocal<T>(provider, keepPrevious: keepPrevious);
         }
         if (_hasNoExternalRetainers(key)) {
@@ -4063,15 +3991,7 @@ class ProviderContainer {
         }
         throw const _LocalizeToChildSignal();
       }
-      effectiveProbe?.isActive = false;
-      if (identical(node._activeProbe, effectiveProbe)) {
-        node._activeProbe = null;
-      }
-      if (!_isDisposed &&
-          !node._disposed &&
-          !node._controller.isClosed &&
-          node._buildId == buildId &&
-          identical(_nodes[key], node)) {
+      if (isCurrentBuild()) {
         _setDependencies(key, buildDeps);
         node.state = hasPrev
             ? ap.makeError(e, st, prev)
@@ -5502,6 +5422,11 @@ class ProviderContainer {
     _pendingRefLifecycles.clear();
     for (final node in _nodes.values) {
       node._versionBeforeReset = node._version;
+      if (node is _AsyncNode) {
+        // Rebuilding may renew the probe, but its undo log belongs to the
+        // session whose cache we just cleared.
+        node._activeProbe?.cacheUndoLog.clear();
+      }
       node._keeps = 0;
       node._buildKeeps = 0;
       node._committedBuildKeepLinks.clear();
@@ -8154,6 +8079,7 @@ final class _RefCore {
                 (existingDep == null || existingDep._needsPostResetRecovery)
                 ? -1
                 : existingDep._version;
+            _syncPostAwaitDependenciesIfNeeded();
           }
           rethrow;
         }
