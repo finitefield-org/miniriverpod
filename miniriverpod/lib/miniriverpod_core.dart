@@ -2620,6 +2620,7 @@ abstract class _Node<State> {
   bool _pendingRecoveryNotify = false;
   bool _needsPostResetRecovery = false;
   int _version = 0;
+  int _versionBeforeReset = -1;
   int _lastObserverNotifiedSeq = 0;
   StreamSubscription<dynamic>? _depSub;
 
@@ -3240,18 +3241,30 @@ class ProviderContainer {
     n.addWatcher(this, external: isExternal);
     var previous = n.state as S;
     void handleEvent(_NodeEvent<dynamic> event) {
-      final typedNext = event.value as S;
+      // Equal rebuilds do not enqueue a replacement. A listener still waiting
+      // for that version must see the fresh snapshot, never the old payload.
+      bool canDeliver() =>
+          !_isDisposed &&
+          !n._disposed &&
+          (event.seq > n._versionBeforeReset ||
+              (event.seq == n._version && !n._needsPostResetRecovery));
+      if (!canDeliver()) return;
+      final beforeReset = event.seq <= n._versionBeforeReset;
+      var typedNext = (beforeReset ? n.state : event.value) as S;
       final prev = previous;
-      previous = typedNext;
       final prevEventZone = _activeEventZone;
-      _activeEventZone = event.zone;
+      _activeEventZone = beforeReset ? Zone.current : event.zone;
       try {
-        onEventStamp?.call(n, event.seq);
         if (notifyObservers && n._lastObserverNotifiedSeq != event.seq) {
           n._lastObserverNotifiedSeq = event.seq;
           final actualProvider = _providers[key] ?? provider;
+          final epoch = _epoch;
           _notifyDidUpdate(actualProvider, prev, typedNext);
+          if (!canDeliver()) return;
+          if (epoch != _epoch) typedNext = n.state as S;
         }
+        onEventStamp?.call(n, event.seq);
+        previous = typedNext;
         onData(prev, typedNext);
       } finally {
         _activeEventZone = prevEventZone;
@@ -5488,6 +5501,7 @@ class ProviderContainer {
     }
     _pendingRefLifecycles.clear();
     for (final node in _nodes.values) {
+      node._versionBeforeReset = node._version;
       node._keeps = 0;
       node._buildKeeps = 0;
       node._committedBuildKeepLinks.clear();
@@ -7106,14 +7120,15 @@ class ProviderContainer {
 
   void _attachDependencyListener(ProviderKey key, _Node<dynamic> node) {
     if (node._depSub != null) return;
+    void notify(_NodeEvent<dynamic> event) {
+      if (node._disposed || event.seq <= node._versionBeforeReset) return;
+      _notifyDependents(key, errorZone: event.zone);
+    }
+
     if (node is _SyncNode) {
-      node._depSub = node._controller.stream.listen((event) {
-        _notifyDependents(key, errorZone: event.zone);
-      });
+      node._depSub = node._controller.stream.listen(notify);
     } else if (node is _AsyncNode) {
-      node._depSub = node._controller.stream.listen((event) {
-        _notifyDependents(key, errorZone: event.zone);
-      });
+      node._depSub = node._controller.stream.listen(notify);
     }
   }
 
@@ -7132,8 +7147,10 @@ class ProviderContainer {
   ) {
     if (_observers.isEmpty) return;
     final context = ProviderObserverContext(provider);
+    final epoch = _epoch;
     for (final observer in _observers) {
       observer.didUpdateProvider(context, previous, next);
+      if (_epoch != epoch) break;
     }
   }
 
