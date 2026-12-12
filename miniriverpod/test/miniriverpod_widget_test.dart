@@ -588,6 +588,44 @@ void main() {
     container.dispose();
   });
 
+  for (final alsoRead in [false, true]) {
+    testWidgets(
+      'future watch releases on unmount while explicit reads stay alive (read=$alsoRead)',
+      (tester) async {
+        final gate = Completer<int>();
+        var disposals = 0;
+        final source = AsyncProvider<int>((ref) {
+          ref.onDispose(() => disposals++);
+          return gate.future;
+        }, autoDispose: true);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        Future<int>? read;
+        await tester.pumpWidget(
+          ProviderScope(
+            container: container,
+            child: Consumer(
+              builder: (context, ref) {
+                ref.watch(source.future);
+                if (alsoRead) read = ref.read(source.future);
+                return const SizedBox();
+              },
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(disposals, 0);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        expect(disposals, alsoRead ? 0 : 1);
+        gate.complete(42);
+        await tester.pump(Duration.zero);
+        if (alsoRead) expect(await read, 42);
+        expect(disposals, 1);
+      },
+    );
+  }
+
   testWidgets('WidgetRef watch on future selector updates UI', (tester) async {
     final completers = <Completer<int>>[];
     final p = AsyncProvider<int>((_) {

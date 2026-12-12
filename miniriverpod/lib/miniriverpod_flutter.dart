@@ -339,13 +339,14 @@ final class _WidgetSubscriptionManager {
     }
     if (target is ProviderBase<S>) {
       final k = target.key;
-      if (!_providerWatches.containsKey(k)) {
-        _providerWatches[k] = container.listen<S>(target, (_, _) {
-          onMarkNeedsBuild();
-        });
-      }
+      final sub = _providerWatches.putIfAbsent(
+        k,
+        () => container.listen<S>(target, (_, _) => onMarkNeedsBuild()),
+      );
       _watchedKeysThisBuild.add(k);
-      return container.read<S>(target);
+      // Use the watch's lifetime. A separate read pins a pending .future
+      // even after this widget stops watching it.
+      return sub.read() as S;
     }
 
     if (_selectWatchCursor < _selectWatchSlots.length) {
@@ -364,7 +365,13 @@ final class _WidgetSubscriptionManager {
     final newSub = container.listen<S>(target, (_, _) {
       onMarkNeedsBuild();
     });
-    final value = newSub.read();
+    final S value;
+    try {
+      value = newSub.read();
+    } catch (_) {
+      newSub.close();
+      rethrow;
+    }
     if (_selectWatchCursor < _selectWatchSlots.length) {
       final oldSlot = _selectWatchSlots[_selectWatchCursor];
       _selectWatchSlots[_selectWatchCursor] = _SelectWatchSlot(newSub);
