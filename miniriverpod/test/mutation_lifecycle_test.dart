@@ -4,6 +4,99 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:miniriverpod/miniriverpod_core.dart';
 
 void main() {
+  test('restart closes a stream after its mutation moved to a child', () async {
+    const scope = Scope<int>.required('child');
+    final parent = ProviderContainer();
+    addTearDown(parent.dispose);
+    final child = ProviderContainer(
+      parent: parent,
+      overrides: [scope.overrideWithValue(2)],
+    );
+    addTearDown(child.dispose);
+    final owner = AsyncProvider<int>((_) => 0);
+    final token = owner.mutation<void>();
+    final gate = Completer<void>();
+    final stream = StreamController<int>();
+    final first = child.invoke(
+      owner.mutate(token, (ref) async {
+        ref.emit(stream.stream);
+        ref.state = AsyncData(ref.scope(scope));
+        await gate.future;
+      }, concurrency: Concurrency.queue),
+    );
+    expect(child.read(owner), const AsyncData(2));
+    expect(parent.read(owner), const AsyncData(0));
+    expect(stream.hasListener, isTrue);
+    await child.invoke(
+      owner.mutate(token, (ref) async {
+        ref.state = const AsyncData(3);
+      }, concurrency: Concurrency.restart),
+    );
+    expect(stream.hasListener, isFalse);
+    await stream.close();
+    gate.complete();
+    await expectLater(first, throwsA(isA<CancelledMutation>()));
+    expect(child.read(owner), const AsyncData(3));
+    expect(parent.read(owner), const AsyncData(0));
+  });
+
+  test(
+    'restart detaches pending stream and releases the superseded run',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      var disposed = 0;
+      final owner = AsyncProvider<int>((ref) {
+        ref.onDispose(() => disposed++);
+        return 0;
+      }, autoDispose: true);
+      final token = owner.mutation<void>();
+      final sub = container.listen(owner, (_, _) {});
+      final stream = StreamController<int>();
+      final gate = Completer<void>();
+      var cleanups = 0;
+      final first = container.invoke(
+        owner.mutate(token, (ref) {
+          ref.onDispose(() => cleanups++);
+          ref.emit(stream.stream);
+          return gate.future;
+        }, concurrency: Concurrency.restart),
+      );
+      expect(stream.hasListener, isTrue);
+      await container.invoke(
+        owner.mutate(token, (ref) async {
+          ref.state = const AsyncData(42);
+        }, concurrency: Concurrency.restart),
+      );
+      stream.add(99);
+      await stream.close();
+      expect(sub.read(), const AsyncData(42));
+      expect(cleanups, 1);
+      sub.close();
+      await Future<void>.delayed(Duration.zero);
+      expect(disposed, 1);
+      gate.complete();
+      await expectLater(first, throwsA(isA<CancelledMutation>()));
+      expect(cleanups, 1);
+    },
+  );
+
+  test('a stream from a successfully completed run remains usable', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final owner = AsyncProvider<int>((_) => 0);
+    final token = owner.mutation<void>();
+    final stream = StreamController<int>();
+    await container.invoke(
+      owner.mutate(token, (ref) async {
+        ref.emit(stream.stream);
+      }, concurrency: Concurrency.restart),
+    );
+    stream.add(7);
+    await stream.close();
+    expect(container.read(owner), const AsyncData(7));
+  });
+
   for (final policy in [Concurrency.restart, Concurrency.dropLatest]) {
     test('queue drains in order after $policy releases the token', () async {
       final container = ProviderContainer();

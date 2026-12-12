@@ -4659,7 +4659,7 @@ class ProviderContainer {
       }
 
       final runId = ++_nextMutationRunId;
-      state.active = _Active(runId);
+      state.start(runId);
 
       item.run(this, key, runId).whenComplete(() {
         if (identical(_concStates[key], state) &&
@@ -4705,9 +4705,9 @@ class ProviderContainer {
     }
 
     final runId = ++_nextMutationRunId;
-    state.active = _Active(runId);
     final startEpoch = _epoch;
     _incActiveMutation(key);
+    state.start(runId);
     var migratedOut = false;
 
     void releaseSlot() {
@@ -4758,7 +4758,14 @@ class ProviderContainer {
     var migratedFromInitial = false;
     var migratedHasSlot = false;
 
+    final slot = _concStates[key]?.active;
+    if (slot == null || slot.runId != runId) {
+      throw CancelledMutation('runId changed before execution');
+    }
     call.ensureOwner(stateOwner);
+    if (!identical(slot, _concStates[key]?.active)) {
+      throw CancelledMutation('runId changed during owner build');
+    }
     final tok = call.token!;
     var ownerKey = stateOwner._canonicalKey(call.owner);
     var initialNode = stateOwner._nodes[ownerKey];
@@ -4880,6 +4887,34 @@ class ProviderContainer {
       );
     }
 
+    final invokerCleanups = <(ProviderContainer, void Function())>[];
+    void detachCall() {
+      unregisterMigration();
+      for (final (ancestor, cb) in invokerCleanups) {
+        ancestor._resetCleanups.remove(cb);
+      }
+      invokerCleanups.clear();
+    }
+
+    // The body may never complete. Release its resources as soon as another
+    // run takes the slot, without waiting for the body's future to settle.
+    var superseded = false;
+    void releaseSupersededRun() {
+      if (superseded || !core._lifecycle.mounted) return;
+      superseded = true;
+      detachCall();
+      releaseCurrentSlotOn(
+        tokenOwner,
+        activeMutKey,
+        activeRunId,
+        activeStartEpoch,
+      );
+      core._abortCrossCallEmitOn(stateOwner, ownerKey);
+      core._closeCallKeepLinks();
+      core._disposeCallScope();
+      keepLink.close();
+    }
+
     void abortTrackedCrossMigration(
       Object cancelError, {
       bool forwardOldQueue = false,
@@ -4950,7 +4985,10 @@ class ProviderContainer {
     }
 
     migrateCallOwner = () {
-      if (migrating || core._callCancelled || invokingContainer == null) {
+      if (superseded ||
+          migrating ||
+          core._callCancelled ||
+          invokingContainer == null) {
         return;
       }
       if (invokingContainer._isDisposed ||
@@ -5074,7 +5112,6 @@ class ProviderContainer {
 
           final nextState = tokenOwner._stateFor(activeMutKey);
           if (call.concurrency == Concurrency.restart) {
-            nextState.active = null;
             if (nextState.queue.isNotEmpty) {
               for (final q in nextState.queue) {
                 q.drop(
@@ -5086,9 +5123,10 @@ class ProviderContainer {
               nextState.queue.clear();
             }
             activeRunId = ++tokenOwner._nextMutationRunId;
-            nextState.active = _Active(activeRunId);
             tokenOwner._incActiveMutation(activeMutKey);
             migratedHasSlot = true;
+            nextState.start(activeRunId, releaseSupersededRun);
+            if (superseded) return;
             acquiredImmediateSlot = true;
           } else if (call.concurrency == Concurrency.dropLatest &&
               nextState.active != null) {
@@ -5111,6 +5149,7 @@ class ProviderContainer {
                 activeRunId = assignedRunId;
                 core._runId = assignedRunId;
                 core._awaitingQueueTurn = false;
+                nextState.active!.onSuperseded = releaseSupersededRun;
                 hadPrevMutationOnOwner = tokenOwner._mutations.containsKey(
                   activeMutKey,
                 );
@@ -5131,7 +5170,7 @@ class ProviderContainer {
             activeRunId = ++tokenOwner._nextMutationRunId;
           } else {
             activeRunId = ++tokenOwner._nextMutationRunId;
-            nextState.active = _Active(activeRunId);
+            nextState.start(activeRunId, releaseSupersededRun);
             tokenOwner._incActiveMutation(activeMutKey);
             migratedHasSlot = true;
             acquiredImmediateSlot = true;
@@ -5215,7 +5254,7 @@ class ProviderContainer {
 
     core._onCallContainerNeedsMigration = migrateCallOwner;
     registerMigration();
-    final invokerCleanups = <(ProviderContainer, void Function())>[];
+    slot.onSuperseded = releaseSupersededRun;
     if (invokingContainer != null && !invokingContainer._isDisposed) {
       ProviderContainer? anc = invokingContainer;
       while (anc != null) {
@@ -5337,10 +5376,7 @@ class ProviderContainer {
       }
       rethrow;
     } finally {
-      for (final (ancContainer, cb) in invokerCleanups) {
-        ancContainer._resetCleanups.remove(cb);
-      }
-      unregisterMigration();
+      detachCall();
       if (core._callCancelled) {
         core._closeCallKeepLinks();
       }
@@ -7157,11 +7193,18 @@ class ProviderContainer {
 final class _TokenConcurrencyState {
   _Active? active;
   final List<_QueuedOp> queue = <_QueuedOp>[];
+
+  void start(int runId, [void Function()? onSuperseded]) {
+    final previous = active;
+    active = _Active(runId)..onSuperseded = onSuperseded;
+    previous?.onSuperseded?.call();
+  }
 }
 
 final class _Active {
   _Active(this.runId);
   final int runId;
+  void Function()? onSuperseded;
 }
 
 /// Non-generic base for queued operations.
