@@ -2278,6 +2278,54 @@ final class _LocalizeToChildSignal {
   const _LocalizeToChildSignal();
 }
 
+// Identity distinguishes two writes even when their values are identical.
+final class _CacheEntry {
+  _CacheEntry(this.value);
+  Object? value;
+
+  // Only another outstanding undo log can still refer to a reverted entry.
+  bool reverted = false;
+  _CacheEntry? previous;
+}
+
+final class _CacheUndoLog {
+  final _writes = <Object, List<(_CacheEntry?, _CacheEntry)>>{};
+
+  void write(Map<Object, _CacheEntry> cache, Object key, Object? value) {
+    final writes = _writes.putIfAbsent(key, () => []);
+    final previous = cache[key];
+    if (writes.isNotEmpty && identical(writes.last.$2, previous)) {
+      // Consecutive writes by this operation need only one undo record.
+      writes.last.$2.value = value;
+      return;
+    }
+    final next = _CacheEntry(value);
+    writes.add((previous, next));
+    cache[key] = next;
+  }
+
+  void rollback(Map<Object, _CacheEntry> cache) {
+    for (final entry in _writes.entries) {
+      for (final (previous, written) in entry.value) {
+        written.reverted = true;
+        written.previous = previous;
+      }
+      var current = cache[entry.key];
+      if (current == null || !current.reverted) continue;
+      // An earlier writer may already have rolled back under a newer one.
+      while (current != null && current.reverted) {
+        current = current.previous;
+      }
+      if (current == null) {
+        cache.remove(entry.key);
+      } else {
+        cache[entry.key] = current;
+      }
+    }
+    _writes.clear();
+  }
+}
+
 final class _ProbeContext {
   _ProbeContext({
     required this.ancestor,
@@ -2314,7 +2362,7 @@ final class _ProbeContext {
   bool isActive = true;
   bool isAsyncInFlight = false;
   bool localizedToChild = false;
-  final Map<Object, (bool existed, Object? previousValue)> cacheUndoLog = {};
+  final cacheUndoLog = _CacheUndoLog();
   final List<KeepAliveLink> probeKeepLinks = <KeepAliveLink>[];
 
   void closeProbeKeepLinks() {
@@ -2957,7 +3005,7 @@ class ProviderContainer {
   Set<ProviderKey>? _activeResetPending;
   Map<ProviderKey, (Object, StackTrace)>? _failedResetErrors;
   void Function(Object, StackTrace)? _onResetError;
-  final Map<Object, Object?> _cache = {};
+  final Map<Object, _CacheEntry> _cache = {};
   final Map<Scope<dynamic>, dynamic> _scopes = {};
   final Map<ProviderKey, ProviderBase<dynamic>> _providerOverrides = {};
   final Map<ProviderKey, void Function(bool keepPrevious)> _invalidators = {};
@@ -5422,11 +5470,6 @@ class ProviderContainer {
     _pendingRefLifecycles.clear();
     for (final node in _nodes.values) {
       node._versionBeforeReset = node._version;
-      if (node is _AsyncNode) {
-        // Rebuilding may renew the probe, but its undo log belongs to the
-        // session whose cache we just cleared.
-        node._activeProbe?.cacheUndoLog.clear();
-      }
       node._keeps = 0;
       node._buildKeeps = 0;
       node._committedBuildKeepLinks.clear();
@@ -6080,16 +6123,7 @@ class ProviderContainer {
   }
 
   void _rollbackProbeCache(_ProbeContext? probe) {
-    if (probe == null || probe.cacheUndoLog.isEmpty) return;
-    for (final entry in probe.cacheUndoLog.entries) {
-      final (existed, prevVal) = entry.value;
-      if (existed) {
-        _cache[entry.key] = prevVal;
-      } else {
-        _cache.remove(entry.key);
-      }
-    }
-    probe.cacheUndoLog.clear();
+    probe?.cacheUndoLog.rollback(_cache);
   }
 
   void _preserveProbeDependencies(ProviderKey key, _BuildDeps buildDeps) {
@@ -7539,7 +7573,7 @@ final class _RefCore {
   List<KeepAliveLink>? _buildKeepLinks;
   List<_MigratableKeepAliveLink>? _callKeepLinks;
   List<void Function(ProviderContainer)>? _callListens;
-  Map<Object, (bool existed, Object? previousValue)>? _callCacheUndoLog;
+  _CacheUndoLog? _callCacheUndoLog;
   Map<Object, Object?>? _callCacheWrites;
   StreamSubscription<dynamic>? _callEmitSub;
   bool _registeredResetCleanup = false;
@@ -7658,13 +7692,14 @@ final class _RefCore {
             !identical(_invokingContainer, nextContainer);
         for (final entry in _callCacheWrites!.entries) {
           if (needsFurtherUndo) {
-            (_callCacheUndoLog ??=
-                <Object, (bool existed, Object? previousValue)>{})[entry.key] = (
-              nextContainer._cache.containsKey(entry.key),
-              nextContainer._cache[entry.key],
+            (_callCacheUndoLog ??= _CacheUndoLog()).write(
+              nextContainer._cache,
+              entry.key,
+              entry.value,
             );
+          } else {
+            nextContainer._cache[entry.key] = _CacheEntry(entry.value);
           }
-          nextContainer._cache[entry.key] = entry.value;
         }
       }
       if (_callKeepLinks != null && _callKeepLinks!.isNotEmpty) {
@@ -7688,17 +7723,7 @@ final class _RefCore {
   }
 
   void _rollbackCallCacheOn(ProviderContainer target) {
-    if (_callCacheUndoLog != null && _callCacheUndoLog!.isNotEmpty) {
-      for (final entry in _callCacheUndoLog!.entries) {
-        final (existed, prevVal) = entry.value;
-        if (existed) {
-          target._cache[entry.key] = prevVal;
-        } else {
-          target._cache.remove(entry.key);
-        }
-      }
-      _callCacheUndoLog!.clear();
-    }
+    _callCacheUndoLog?.rollback(target._cache);
   }
 
   void _abortCrossCallEmitOn(ProviderContainer target, ProviderKey key) {
@@ -8475,31 +8500,22 @@ final class _RefCore {
     if (container._isDisposed || container._epoch != _containerEpoch) {
       return null;
     }
-    return container._cache[key] as T?;
+    return container._cache[key]?.value as T?;
   }
 
   void cacheSet<T>(Object key, T value) {
     if (!mounted || isCancelled) return;
     final p = _probe;
-    if (p != null && p.isActive && !p.cacheUndoLog.containsKey(key)) {
-      p.cacheUndoLog[key] = (
-        container._cache.containsKey(key),
-        container._cache[key],
-      );
+    if (p != null && p.isActive) {
+      p.cacheUndoLog.write(container._cache, key, value);
     } else if (!_isBuild &&
         _invokingContainer != null &&
         !identical(_invokingContainer, container)) {
-      final undo = _callCacheUndoLog ??=
-          <Object, (bool existed, Object? previousValue)>{};
-      if (!undo.containsKey(key)) {
-        undo[key] = (
-          container._cache.containsKey(key),
-          container._cache[key],
-        );
-      }
+      (_callCacheUndoLog ??= _CacheUndoLog()).write(container._cache, key, value);
       (_callCacheWrites ??= <Object, Object?>{})[key] = value;
+    } else {
+      container._cache[key] = _CacheEntry(value);
     }
-    container._cache[key] = value;
   }
 
   // ---- Scope access ----
