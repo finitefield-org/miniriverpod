@@ -4225,14 +4225,8 @@ class ProviderContainer {
           lineageEpochs: activeLineage,
         );
       case Concurrency.restart:
-        return _restart<R, State>(
-          key,
-          call,
-          invokingContainer: crossInvoker,
-          lineageEpochs: activeLineage,
-        );
       case Concurrency.dropLatest:
-        return _dropLatest<R, State>(
+        return _startImmediate<R, State>(
           key,
           call,
           invokingContainer: crossInvoker,
@@ -4627,9 +4621,7 @@ class ProviderContainer {
       if (core._isCrossCallInvalidated) {
         migrateCallOwner();
       }
-      if (e is CancelledMutation || e is DroppedMutation) {
-        return Future<R>.error(e, st);
-      }
+      // A nested invoke may have been cancelled while this call is still live.
       if (core._callCancelled) {
         final cancelErr =
             core._callCancelError ??
@@ -4727,8 +4719,8 @@ class ProviderContainer {
     }
   }
 
-  // ---- restart: 既存実行をキャンセル扱い、新しいものだけ実行 ----
-  Future<R> _restart<R, State>(
+  // restart and dropLatest acquire a slot immediately or reject the call.
+  Future<R> _startImmediate<R, State>(
     _MutationKey key,
     Call<R, State> call, {
     ProviderContainer? invokingContainer,
@@ -4736,9 +4728,10 @@ class ProviderContainer {
   }) {
     final state = _stateFor(key);
 
-    // 実行中を「無効化」 (= runId差し替え)。キューは破棄（Dropped）
-    state.active = null;
-    if (state.queue.isNotEmpty) {
+    if (call.concurrency == Concurrency.dropLatest && state.active != null) {
+      return Future<R>.error(DroppedMutation('dropLatest: busy'));
+    }
+    if (call.concurrency == Concurrency.restart && state.queue.isNotEmpty) {
       for (final q in state.queue) {
         q.drop(this, key, DroppedMutation('restart: queue cleared'));
       }
@@ -4751,49 +4744,12 @@ class ProviderContainer {
     _incActiveMutation(key);
     var migratedOut = false;
 
-    return _executeTracked<R, State>(
-      key,
-      runId,
-      call,
-      invokingContainer: invokingContainer,
-      lineageEpochs: lineageEpochs,
-      onMigratedFromInitial: () {
-        if (!migratedOut) {
-          migratedOut = true;
-          if (identical(_concStates[key], state) &&
-              state.active?.runId == runId) {
-            state.active = null;
-          }
-          _decActiveMutation(key, startEpoch);
-        }
-      },
-    ).whenComplete(() {
-      if (!migratedOut) {
-        if (identical(_concStates[key], state) &&
-            state.active?.runId == runId) {
-          state.active = null;
-        }
-        _decActiveMutation(key, startEpoch);
+    void releaseSlot() {
+      if (identical(_concStates[key], state) && state.active?.runId == runId) {
+        state.active = null;
       }
-    });
-  }
-
-  // ---- dropLatest: 実行中なら捨てる ----
-  Future<R> _dropLatest<R, State>(
-    _MutationKey key,
-    Call<R, State> call, {
-    ProviderContainer? invokingContainer,
-    Map<ProviderContainer, int>? lineageEpochs,
-  }) {
-    final state = _stateFor(key);
-    if (state.active != null) {
-      return Future<R>.error(DroppedMutation('dropLatest: busy'));
+      _decActiveMutation(key, startEpoch);
     }
-    final runId = ++_nextMutationRunId;
-    state.active = _Active(runId);
-    final startEpoch = _epoch;
-    _incActiveMutation(key);
-    var migratedOut = false;
 
     return _executeTracked<R, State>(
       key,
@@ -4804,20 +4760,16 @@ class ProviderContainer {
       onMigratedFromInitial: () {
         if (!migratedOut) {
           migratedOut = true;
-          if (identical(_concStates[key], state) &&
-              state.active?.runId == runId) {
-            state.active = null;
-          }
-          _decActiveMutation(key, startEpoch);
+          // Migration forwards queued work before starting any remaining calls.
+          releaseSlot();
         }
       },
     ).whenComplete(() {
       if (!migratedOut) {
-        if (identical(_concStates[key], state) &&
-            state.active?.runId == runId) {
-          state.active = null;
+        releaseSlot();
+        if (identical(_concStates[key], state) && state.queue.isNotEmpty) {
+          _startNextIfIdle(key);
         }
-        _decActiveMutation(key, startEpoch);
       }
     });
   }
@@ -5408,21 +5360,16 @@ class ProviderContainer {
       if (core._isCrossCallInvalidated) {
         migrateCallOwner();
       }
-      if (e is CancelledMutation || e is DroppedMutation) {
-        return Future<R>.error(e, st);
-      }
       if (core._callCancelled) {
         final cancelErr =
             core._callCancelError ??
             CancelledMutation('runId changed during execution');
         return Future<R>.error(cancelErr, st);
       }
-      if (!tokenOwner._isDisposed &&
-          tokenOwner._epoch == core._tokenContainerEpoch &&
-          tokenOwner._isRunCurrent(activeMutKey, activeRunId)) {
+      if (!core.isCancelled) {
         tokenOwner._setMutation<R>(tok, ErrorMutationState<R>(e, st));
       }
-      return Future<R>.error(e, st);
+      rethrow;
     } finally {
       for (final (ancContainer, cb) in invokerCleanups) {
         ancContainer._resetCleanups.remove(cb);
@@ -7900,14 +7847,12 @@ final class _RefCore {
         _cancelCall(CancelledMutation('container reset'));
         throw CancelledMutation('container reset');
       }
-      return inv;
     }
-    if (!_isBuild && _container._isDisposed) {
-      final err = _callCancelError;
-      if (err is CancelledMutation) throw err;
-      throw CancelledMutation('container disposed');
+    checkCancelled();
+    if (!_lifecycle.mounted) {
+      throw StateError('Cannot perform actions on an unmounted Ref.');
     }
-    return _container;
+    return inv ?? _container;
   }
 
   void _closeBuildKeepLinks() {
